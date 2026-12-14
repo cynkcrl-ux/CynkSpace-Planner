@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0f8fc0"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png">
 <title>CynkSpace Planner</title>
 <style>
 :root{--bg:#f6f9fb;--fg:#0d2230;--mut:#5d7384;--card:#fff;--line:#d5e1e9;--acc:#0f8fc0}
 @media(prefers-color-scheme:dark){:root{--bg:#0b141b;--fg:#e4f0f7;--mut:#8aa3b3;--card:#12212b;--line:#1f3442;--acc:#37b7e6}}
 *{box-sizing:border-box}
-body{margin:0;font:14px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--fg);height:100vh;display:flex;flex-direction:column}
+body{margin:0;font:14px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--fg);height:100dvh;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 header{display:flex;gap:6px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 button,input,select,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:5px 9px}
 button{cursor:pointer}button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
@@ -32,11 +32,17 @@ aside h4{margin:0 0 6px;color:var(--mut);font-weight:500}
 dialog{border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--fg);width:min(380px,92vw)}
 dialog label{display:block;margin:6px 0}dialog input,dialog select,dialog textarea{width:100%}
 dialog menu{display:flex;gap:6px;padding:0;margin:10px 0 0}
-@media(max-width:700px){main{flex-direction:column}aside{width:auto;max-height:32vh;border-right:0;border-bottom:1px solid var(--line)}}
+#tg{display:none}.hide{display:none!important}
+.task,.ev{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#view{overscroll-behavior:contain}
+.hrs{position:sticky;left:0;background:var(--bg);z-index:4}.cal>.hd:first-child{left:0;z-index:6}
+.ev i{height:14px;touch-action:none}
+@media(pointer:coarse){button,input,select{min-height:40px}.ev i{height:20px}}
+@media(max-width:700px){#tg{display:inline-block}header{gap:4px;padding:6px 8px}main{flex-direction:column}aside{order:2;width:auto;max-height:30vh;border-right:0;border-top:1px solid var(--line)}}
 </style></head><body>
 <header>
 <button data-v="day">Day</button><button data-v="week">Week</button><button data-v="board">Board</button>
-<button id="prev" aria-label="Previous">‹</button><button id="today">Today</button><button id="next" aria-label="Next">›</button><b id="lbl"></b>
+<button id="prev" aria-label="Previous">‹</button><button id="today">Today</button><button id="next" aria-label="Next">›</button><b id="lbl"></b><button id="tg">Tasks</button>
 <span class="sp"></span><button id="exp">Export</button><button id="imp">Import</button><input type="file" id="file" hidden accept=".json"><button id="login">Sign in with Google</button>
 </header>
 <main><aside id="aside"><input id="add" placeholder="Add a task, e.g. Report #maths"><h4>Unscheduled</h4><div id="list"></div></aside><div id="view"></div></main>
@@ -58,7 +64,7 @@ const app=initializeApp({apiKey:"AIzaSyDhRplzF1AzR1F6FXW7j8OyE27InLhRNfs",authDo
 const auth=getAuth(app),db=getFirestore(app);
 const $=s=>document.querySelector(s),H=48,DAY=864e5;
 let S;try{S=JSON.parse(localStorage.planner)}catch{S={items:[],t:0}}
-let view='week',anchor=new Date(),user=null,unsub,timer,cur,isNew;
+let view=innerWidth<700?'day':'week',anchor=new Date(),user=null,unsub,timer,cur,isNew;
 const by=id=>S.items.find(i=>i.id===id);
 const mk=(cls,txt,tag='div')=>{const e=document.createElement(tag);e.className=cls;if(txt!=null)e.textContent=txt;return e};
 const col=t=>`hsl(${Math.abs([...(t||'x')].reduce((a,c)=>(a*31+c.charCodeAt(0))|0,7))%360} 55% 42%)`;
@@ -77,7 +83,7 @@ onAuthStateChanged(auth,u=>{user=u;unsub&&unsub();$('#login').textContent=u?'Sig
     if(!r||r.t<S.t){setDoc(remote(),S).catch(console.error);return}
     if(r.t>S.t){S=r;localStorage.planner=JSON.stringify(S);render()}
   })});
-$('#login').onclick=()=>user?signOut(auth):signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>alert(e.message));
+$('#login').onclick=()=>user?signOut(auth):signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>{if(e.code!=='auth/popup-closed-by-user')alert(e.code==='auth/popup-blocked'?'Allow popups for this site, then try again':e.message)});
 
 function days(){const b=new Date(anchor);b.setHours(0,0,0,0);const n=view==='day'?1:7;if(n>1)b.setDate(b.getDate()-(b.getDay()+6)%7);
   return Array.from({length:n},(_,i)=>{const d=new Date(b);d.setDate(b.getDate()+i);return d.getTime()})}
@@ -87,33 +93,27 @@ function layout(evs){evs.sort((a,b)=>a.start-b.start||b.end-a.end);const cl=[];l
     const c=cl.at(-1);let k=0;while(c.some(x=>x.k===k&&x.end>e.start))k++;e.k=k;c.push(e);end=Math.max(end,e.end)}
   cl.forEach(c=>{const n=Math.max(...c.map(x=>x.k))+1;c.forEach(x=>x.n=n)})}
 
-const slot=(e,c)=>Math.max(0,Math.min(95,Math.round((e.clientY-c.getBoundingClientRect().top)/H*4)))*9e5;
+const slot=(y,c)=>Math.max(0,Math.min(95,Math.round((y-c.getBoundingClientRect().top)/H*4)))*9e5;
 
 function cal(){const ds=days(),el=mk('cal');el.style.setProperty('--n',ds.length);
   el.append(mk('hd'));
   ds.forEach(d=>el.append(mk('hd'+(sod(new Date())===d?' today':''),new Date(d).toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'}))));
   const hrs=mk('hrs');for(let h=0;h<24;h++)hrs.append(mk('',h+':00'));el.append(hrs);
-  ds.forEach(d=>{const c=mk('col');
+  ds.forEach(d=>{const c=mk('col');c.dataset.d=d;
     const evs=S.items.filter(i=>i.start&&sod(i.start)===d).map(i=>({...i}));layout(evs);
     evs.forEach(e=>{const it=by(e.id),v=mk('ev'+(e.status==='done'?' done':''));
       v.style.cssText=`--c:${col(e.tag)};top:${(e.start-d)/36e5*H}px;height:${Math.max((e.end-e.start)/36e5*H,18)}px;left:${e.k/e.n*100}%;width:${100/e.n}%`;
-      v.title=`${hm(e.start)}–${hm(e.end)}`;v.append(mk('',e.title,'b'));v.draggable=true;
-      v.ondragstart=x=>x.dataTransfer.setData('text/plain',e.id);v.onclick=()=>edit(it);
+      v.title=`${hm(e.start)}–${hm(e.end)}`;v.append(mk('',e.title,'b'));pdrag(v,e.id);v.onclick=()=>{if(!dragged)edit(it)};
       const h=mk('','','i');h.onclick=x=>x.stopPropagation();
-      h.onmousedown=x=>{x.preventDefault();x.stopPropagation();
-        const mv=m=>{it.end=Math.max(it.start+9e5,d+slot(m,c)+9e5);v.style.height=(it.end-it.start)/36e5*H+'px'};
-        const up=()=>{removeEventListener('mousemove',mv);removeEventListener('mouseup',up);save()};
-        addEventListener('mousemove',mv);addEventListener('mouseup',up)};
+      h.onpointerdown=x=>{x.preventDefault();x.stopPropagation();h.setPointerCapture(x.pointerId);
+        h.onpointermove=m=>{it.end=Math.max(it.start+9e5,d+slot(m.clientY,c)+9e5);v.style.height=(it.end-it.start)/36e5*H+'px'};
+        h.onpointerup=()=>{h.onpointermove=h.onpointerup=null;save()}};
       v.append(h);c.append(v)});
-    c.ondragover=x=>x.preventDefault();
-    c.ondrop=x=>{x.preventDefault();const it=by(x.dataTransfer.getData('text/plain'));if(!it)return;
-      const dur=it.start?it.end-it.start:36e5;it.start=d+slot(x,c);it.end=it.start+dur;save()};
-    c.onclick=x=>{if(x.target!==c)return;const s=d+slot(x,c);edit({id:uid(),title:'',tag:'',status:'todo',start:s,end:s+36e5,due:'',notes:''},true)};
+        c.onclick=x=>{if(x.target!==c)return;const s=d+slot(x.clientY,c);edit({id:uid(),title:'',tag:'',status:'todo',start:s,end:s+36e5,due:'',notes:''},true)};
     el.append(c)});
   return el}
 
-function card(i){const t=mk('task'+(i.status==='done'?' done':''));t.style.setProperty('--c',col(i.tag));t.draggable=true;
-  t.ondragstart=e=>e.dataTransfer.setData('text/plain',i.id);t.onclick=()=>edit(i);
+function card(i){const t=mk('task'+(i.status==='done'?' done':''));t.style.setProperty('--c',col(i.tag));pdrag(t,i.id);t.onclick=()=>{if(!dragged)edit(i)};
   const cb=mk('','','input');cb.type='checkbox';cb.checked=i.status==='done';cb.onclick=e=>e.stopPropagation();
   cb.onchange=()=>{i.status=cb.checked?'done':'todo';save()};
   const b=mk('');b.append(mk('',i.title,'b'));
@@ -123,8 +123,7 @@ function card(i){const t=mk('task'+(i.status==='done'?' done':''));t.style.setPr
 function board(){const el=mk('board');
   for(const st of['todo','doing','done']){const l=mk('lane');l.append(mk('',st,'h3'));
     S.items.filter(i=>i.status===st).forEach(i=>l.append(card(i)));
-    l.ondragover=e=>e.preventDefault();
-    l.ondrop=e=>{e.preventDefault();const it=by(e.dataTransfer.getData('text/plain'));if(it){it.status=st;save()}};
+    l.dataset.st=st;
     el.append(l)}
   return el}
 
@@ -134,8 +133,36 @@ function render(){
   $('#list').replaceChildren(...S.items.filter(i=>!i.start&&i.status!=='done').sort((a,b)=>(a.due||'9')>(b.due||'9')?1:-1).map(card));
   const v=$('#view'),st=v.scrollTop;v.replaceChildren(view==='board'?board():cal());v.scrollTop=st}
 
-$('#aside').ondragover=e=>e.preventDefault();
-$('#aside').ondrop=e=>{const it=by(e.dataTransfer.getData('text/plain'));if(it){it.start=it.end=null;save()}};
+let dragged=false;
+function pdrag(el,id){el.addEventListener('pointerdown',e=>{
+  if(e.button>0||e.target.closest('input,i'))return;
+  const touch=e.pointerType==='touch',sx=e.clientX,sy=e.clientY,off=sy-el.getBoundingClientRect().top,v=$('#view');
+  let on=false,tm,ghost,px=sx,py=sy;
+  const tick=()=>{if(!on)return;const r=v.getBoundingClientRect();
+    v.scrollTop+=py<r.top+50?-10:py>r.bottom-50?10:0;v.scrollLeft+=px<r.left+40?-10:px>r.right-40?10:0;requestAnimationFrame(tick)};
+  const place=()=>ghost.style.transform=`translate(${px-30}px,${py-off}px)`;
+  const start=()=>{on=true;ghost=el.cloneNode(true);
+    ghost.style.cssText=`position:fixed;left:0;top:0;width:${Math.min(el.offsetWidth,220)}px;height:${el.offsetHeight}px;pointer-events:none;opacity:.85;z-index:99`;
+    document.body.append(ghost);el.style.opacity=.4;navigator.vibrate?.(20);place();tick()};
+  const mv=m=>{px=m.clientX;py=m.clientY;if(on)place();else if(Math.hypot(px-sx,py-sy)>(touch?8:4))touch?stop():start()};
+  const tmv=t=>{if(on)t.preventDefault()};
+  const stop=()=>{clearTimeout(tm);removeEventListener('pointermove',mv);removeEventListener('pointerup',up);removeEventListener('pointercancel',stop);removeEventListener('touchmove',tmv);
+    on=false;ghost?.remove();el.style.opacity=''};
+  const up=u=>{const was=on;stop();if(was){dragged=true;setTimeout(()=>dragged=false,150);drop(u.clientX,u.clientY,id,off)}};
+  addEventListener('pointermove',mv);addEventListener('pointerup',up);addEventListener('pointercancel',stop);addEventListener('touchmove',tmv,{passive:false});
+  if(touch)tm=setTimeout(start,350)});
+  el.addEventListener('contextmenu',e=>e.preventDefault())}
+function drop(x,y,id,off){const it=by(id),t=document.elementFromPoint(x,y);if(!it||!t)return;
+  const c=t.closest('.col'),l=t.closest('.lane');
+  if(c){const dur=it.start?it.end-it.start:36e5;it.start=+c.dataset.d+slot(y-off,c);it.end=it.start+dur;save()}
+  else if(l){it.status=l.dataset.st;save()}
+  else if(t.closest('#aside')){it.start=it.end=null;save()}}
+$('#tg').onclick=()=>$('#aside').classList.toggle('hide');
+let sx0,sy0;
+$('#view').addEventListener('touchstart',e=>{sx0=e.touches[0].clientX;sy0=e.touches[0].clientY},{passive:true});
+$('#view').addEventListener('touchend',e=>{if(view!=='day'||dragged)return;const t=e.changedTouches[0],dx=t.clientX-sx0;
+  if(Math.abs(dx)>90&&Math.abs(t.clientY-sy0)<40)step(dx<0?1:-1)},{passive:true});
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 $('#add').onkeydown=e=>{const v=e.target.value.trim();if(e.key!=='Enter'||!v)return;
   const tag=(v.match(/#(\S+)/)||[])[1]||'';
   S.items.push({id:uid(),title:v.replace(/#\S+/,'').trim()||v,tag,status:'todo',start:null,end:null,due:'',notes:''});e.target.value='';save()};
