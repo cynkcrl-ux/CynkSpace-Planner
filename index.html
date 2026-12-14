@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CynkSpace Planner</title>
+<style>
+:root{--bg:#f6f9fb;--fg:#0d2230;--mut:#5d7384;--card:#fff;--line:#d5e1e9;--acc:#0f8fc0}
+@media(prefers-color-scheme:dark){:root{--bg:#0b141b;--fg:#e4f0f7;--mut:#8aa3b3;--card:#12212b;--line:#1f3442;--acc:#37b7e6}}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--fg);height:100vh;display:flex;flex-direction:column}
+header{display:flex;gap:6px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+button,input,select,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:5px 9px}
+button{cursor:pointer}button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.sp{flex:1}
+main{flex:1;display:flex;min-height:0}
+aside{width:250px;border-right:1px solid var(--line);padding:10px;overflow:auto}
+aside input{width:100%;margin-bottom:8px}
+aside h4{margin:0 0 6px;color:var(--mut);font-weight:500}
+#view{flex:1;overflow:auto}
+.task{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--c,var(--acc));border-radius:6px;padding:6px 8px;margin-bottom:6px;cursor:grab;display:flex;gap:8px;align-items:flex-start}
+.task div{flex:1}.task small{display:block;color:var(--mut)}.task.done b{text-decoration:line-through;opacity:.6}
+.cal{display:grid;grid-template-columns:48px repeat(var(--n),minmax(90px,1fr))}
+.hd{position:sticky;top:0;background:var(--bg);padding:6px;text-align:center;border-bottom:1px solid var(--line);z-index:5}
+.hd.today{color:var(--acc);font-weight:700}
+.hrs div{height:48px;font-size:11px;color:var(--mut);text-align:right;padding-right:6px}
+.col{position:relative;height:1152px;border-left:1px solid var(--line);background:repeating-linear-gradient(var(--line) 0 1px,transparent 1px 48px)}
+.ev{position:absolute;border-radius:5px;background:var(--c);color:#fff;padding:2px 5px;font-size:12px;overflow:hidden;cursor:grab;border:1px solid var(--bg)}
+.ev i{position:absolute;left:0;right:0;bottom:0;height:7px;cursor:ns-resize}
+.ev.done{opacity:.5;text-decoration:line-through}
+.board{display:flex;gap:12px;padding:12px;min-height:100%}
+.lane{flex:1;min-width:200px;background:color-mix(in srgb,var(--line) 35%,transparent);border-radius:8px;padding:8px}
+.lane h3{margin:0 0 8px;font-size:14px}
+dialog{border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--fg);width:min(380px,92vw)}
+dialog label{display:block;margin:6px 0}dialog input,dialog select,dialog textarea{width:100%}
+dialog menu{display:flex;gap:6px;padding:0;margin:10px 0 0}
+@media(max-width:700px){main{flex-direction:column}aside{width:auto;max-height:32vh;border-right:0;border-bottom:1px solid var(--line)}}
+</style></head><body>
+<header>
+<button data-v="day">Day</button><button data-v="week">Week</button><button data-v="board">Board</button>
+<button id="prev" aria-label="Previous">‹</button><button id="today">Today</button><button id="next" aria-label="Next">›</button><b id="lbl"></b>
+<span class="sp"></span><button id="exp">Export</button><button id="imp">Import</button><input type="file" id="file" hidden accept=".json"><button id="login">Sign in with Google</button>
+</header>
+<main><aside id="aside"><input id="add" placeholder="Add a task, e.g. Report #maths"><h4>Unscheduled</h4><div id="list"></div></aside><div id="view"></div></main>
+<dialog id="dlg"><form method="dialog" id="f">
+<label>Title<input name="title" required></label>
+<label>Tag<input name="tag"></label>
+<label>Status<select name="status"><option>todo<option>doing<option>done</select></label>
+<label>Start<input type="datetime-local" name="start"></label>
+<label>End<input type="datetime-local" name="end"></label>
+<label>Due<input type="date" name="due"></label>
+<label>Notes<textarea name="notes" rows="3"></textarea></label>
+<menu><button value="save" class="on">Save</button><button type="button" id="del">Delete</button><button value="x" formnovalidate>Cancel</button></menu>
+</form></dialog>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import {getFirestore,doc,setDoc,onSnapshot} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+const app=initializeApp({apiKey:"AIzaSyDhRplzF1AzR1F6FXW7j8OyE27InLhRNfs",authDomain:"cynkspace-cefaf.firebaseapp.com",projectId:"cynkspace-cefaf",storageBucket:"cynkspace-cefaf.firebasestorage.app",messagingSenderId:"512161164667",appId:"1:512161164667:web:0ffd62be1cca68477c61de"});
+const auth=getAuth(app),db=getFirestore(app);
+const $=s=>document.querySelector(s),H=48,DAY=864e5;
+let S;try{S=JSON.parse(localStorage.planner)}catch{S={items:[],t:0}}
+let view='week',anchor=new Date(),user=null,unsub,timer,cur,isNew;
+const by=id=>S.items.find(i=>i.id===id);
+const mk=(cls,txt,tag='div')=>{const e=document.createElement(tag);e.className=cls;if(txt!=null)e.textContent=txt;return e};
+const col=t=>`hsl(${Math.abs([...(t||'x')].reduce((a,c)=>(a*31+c.charCodeAt(0))|0,7))%360} 55% 42%)`;
+const sod=d=>{d=new Date(d);d.setHours(0,0,0,0);return d.getTime()};
+const fmt=t=>t?new Date(t-new Date(t).getTimezoneOffset()*6e4).toISOString().slice(0,16):'';
+const hm=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+const remote=()=>doc(db,'users',user.uid,'data','planner');
+
+function save(){S.t=Date.now();localStorage.planner=JSON.stringify(S);render();
+  if(user){clearTimeout(timer);timer=setTimeout(()=>setDoc(remote(),S).catch(console.error),400)}}
+
+onAuthStateChanged(auth,u=>{user=u;unsub&&unsub();$('#login').textContent=u?'Sign out':'Sign in with Google';
+  if(u)unsub=onSnapshot(remote(),s=>{
+    if(s.metadata.hasPendingWrites)return;
+    const r=s.data();
+    if(!r||r.t<S.t){setDoc(remote(),S).catch(console.error);return}
+    if(r.t>S.t){S=r;localStorage.planner=JSON.stringify(S);render()}
+  })});
+$('#login').onclick=()=>user?signOut(auth):signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>alert(e.message));
+
+function days(){const b=new Date(anchor);b.setHours(0,0,0,0);const n=view==='day'?1:7;if(n>1)b.setDate(b.getDate()-(b.getDay()+6)%7);
+  return Array.from({length:n},(_,i)=>{const d=new Date(b);d.setDate(b.getDate()+i);return d.getTime()})}
+
+function layout(evs){evs.sort((a,b)=>a.start-b.start||b.end-a.end);const cl=[];let end=0;
+  for(const e of evs){if(!cl.length||e.start>=end){cl.push([]);end=0}
+    const c=cl.at(-1);let k=0;while(c.some(x=>x.k===k&&x.end>e.start))k++;e.k=k;c.push(e);end=Math.max(end,e.end)}
+  cl.forEach(c=>{const n=Math.max(...c.map(x=>x.k))+1;c.forEach(x=>x.n=n)})}
+
+const slot=(e,c)=>Math.max(0,Math.min(95,Math.round((e.clientY-c.getBoundingClientRect().top)/H*4)))*9e5;
+
+function cal(){const ds=days(),el=mk('cal');el.style.setProperty('--n',ds.length);
+  el.append(mk('hd'));
+  ds.forEach(d=>el.append(mk('hd'+(sod(new Date())===d?' today':''),new Date(d).toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'}))));
+  const hrs=mk('hrs');for(let h=0;h<24;h++)hrs.append(mk('',h+':00'));el.append(hrs);
+  ds.forEach(d=>{const c=mk('col');
+    const evs=S.items.filter(i=>i.start&&sod(i.start)===d).map(i=>({...i}));layout(evs);
+    evs.forEach(e=>{const it=by(e.id),v=mk('ev'+(e.status==='done'?' done':''));
+      v.style.cssText=`--c:${col(e.tag)};top:${(e.start-d)/36e5*H}px;height:${Math.max((e.end-e.start)/36e5*H,18)}px;left:${e.k/e.n*100}%;width:${100/e.n}%`;
+      v.title=`${hm(e.start)}–${hm(e.end)}`;v.append(mk('',e.title,'b'));v.draggable=true;
+      v.ondragstart=x=>x.dataTransfer.setData('text/plain',e.id);v.onclick=()=>edit(it);
+      const h=mk('','','i');h.onclick=x=>x.stopPropagation();
+      h.onmousedown=x=>{x.preventDefault();x.stopPropagation();
+        const mv=m=>{it.end=Math.max(it.start+9e5,d+slot(m,c)+9e5);v.style.height=(it.end-it.start)/36e5*H+'px'};
+        const up=()=>{removeEventListener('mousemove',mv);removeEventListener('mouseup',up);save()};
+        addEventListener('mousemove',mv);addEventListener('mouseup',up)};
+      v.append(h);c.append(v)});
+    c.ondragover=x=>x.preventDefault();
+    c.ondrop=x=>{x.preventDefault();const it=by(x.dataTransfer.getData('text/plain'));if(!it)return;
+      const dur=it.start?it.end-it.start:36e5;it.start=d+slot(x,c);it.end=it.start+dur;save()};
+    c.onclick=x=>{if(x.target!==c)return;const s=d+slot(x,c);edit({id:uid(),title:'',tag:'',status:'todo',start:s,end:s+36e5,due:'',notes:''},true)};
+    el.append(c)});
+  return el}
+
+function card(i){const t=mk('task'+(i.status==='done'?' done':''));t.style.setProperty('--c',col(i.tag));t.draggable=true;
+  t.ondragstart=e=>e.dataTransfer.setData('text/plain',i.id);t.onclick=()=>edit(i);
+  const cb=mk('','','input');cb.type='checkbox';cb.checked=i.status==='done';cb.onclick=e=>e.stopPropagation();
+  cb.onchange=()=>{i.status=cb.checked?'done':'todo';save()};
+  const b=mk('');b.append(mk('',i.title,'b'));
+  const meta=[i.tag&&'#'+i.tag,i.due&&'due '+i.due,i.start&&new Date(i.start).toLocaleDateString()+' '+hm(i.start)].filter(Boolean).join('  ');
+  if(meta)b.append(mk('',meta,'small'));t.append(cb,b);return t}
+
+function board(){const el=mk('board');
+  for(const st of['todo','doing','done']){const l=mk('lane');l.append(mk('',st,'h3'));
+    S.items.filter(i=>i.status===st).forEach(i=>l.append(card(i)));
+    l.ondragover=e=>e.preventDefault();
+    l.ondrop=e=>{e.preventDefault();const it=by(e.dataTransfer.getData('text/plain'));if(it){it.status=st;save()}};
+    el.append(l)}
+  return el}
+
+function render(){
+  document.querySelectorAll('[data-v]').forEach(b=>b.classList.toggle('on',b.dataset.v===view));
+  $('#lbl').textContent=view==='board'?'':new Date(days()[0]).toLocaleDateString(undefined,{month:'long',year:'numeric',day:view==='day'?'numeric':undefined});
+  $('#list').replaceChildren(...S.items.filter(i=>!i.start&&i.status!=='done').sort((a,b)=>(a.due||'9')>(b.due||'9')?1:-1).map(card));
+  const v=$('#view'),st=v.scrollTop;v.replaceChildren(view==='board'?board():cal());v.scrollTop=st}
+
+$('#aside').ondragover=e=>e.preventDefault();
+$('#aside').ondrop=e=>{const it=by(e.dataTransfer.getData('text/plain'));if(it){it.start=it.end=null;save()}};
+$('#add').onkeydown=e=>{const v=e.target.value.trim();if(e.key!=='Enter'||!v)return;
+  const tag=(v.match(/#(\S+)/)||[])[1]||'';
+  S.items.push({id:uid(),title:v.replace(/#\S+/,'').trim()||v,tag,status:'todo',start:null,end:null,due:'',notes:''});e.target.value='';save()};
+
+function uid(){return Math.random().toString(36).slice(2,10)}
+function edit(it,n){cur=it;isNew=!!n;const f=$('#f');
+  for(const k of['title','tag','status','due','notes'])f[k].value=it[k]||'';
+  f.start.value=fmt(it.start);f.end.value=fmt(it.end);$('#del').style.display=n?'none':'';$('#dlg').showModal()}
+$('#f').onsubmit=e=>{if(e.submitter?.value!=='save')return;const f=e.target;
+  for(const k of['title','tag','status','due','notes'])cur[k]=f[k].value.trim();
+  cur.start=f.start.value?new Date(f.start.value).getTime():null;
+  cur.end=cur.start?(f.end.value?new Date(f.end.value).getTime():cur.start+36e5):null;
+  if(cur.end&&cur.end<=cur.start)cur.end=cur.start+36e5;
+  if(isNew)S.items.push(cur);save()};
+$('#del').onclick=()=>{S.items=S.items.filter(i=>i!==cur);$('#dlg').close();save()};
+
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{view=b.dataset.v;render()});
+const step=n=>{anchor.setDate(anchor.getDate()+n*(view==='day'?1:7));render()};
+$('#prev').onclick=()=>step(-1);$('#next').onclick=()=>step(1);$('#today').onclick=()=>{anchor=new Date();render()};
+$('#exp').onclick=()=>{const a=mk('','','a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S,null,1)],{type:'application/json'}));a.download='planner-backup.json';a.click()};
+$('#imp').onclick=()=>$('#file').click();
+$('#file').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(Array.isArray(d.items)){S={items:d.items,t:0};save()}}catch{alert('Not a valid backup file')}};
+render();$('#view').scrollTop=7*H;
+</script></body></html>
