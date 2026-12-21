@@ -1,4 +1,4 @@
-const CACHE = 'cynkspace-planner-v3';
+const CACHE = 'cynkspace-planner-v4';
 const ASSETS = ['./', './index.html', './styles.css', './manifest.webmanifest', './src/main.js', './src/model.js', './src/storage.js', './src/sync.js', './src/ics.js', './src/ui.js', './icon-192.png'];
 
 self.addEventListener('install', event => {
@@ -16,11 +16,12 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET' || (url.origin !== self.location.origin && !url.href.includes('gstatic.com/firebasejs'))) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
-    const cached = await cache.match(request);
-    const network = fetch(request).then(response => {
-      if (response.ok) cache.put(request, response.clone());
+    try {
+      const response = await fetch(request);
+      if (response.ok) cache.put(request, response.clone()).catch(() => {});
       return response;
-    }).catch(() => cached);
-    return cached || network;
+    } catch {
+      return await cache.match(request) || Response.error();
+    }
   })());
 });
