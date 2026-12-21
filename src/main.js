@@ -32,7 +32,7 @@ function applyTheme() {
 
 function render() {
   renderChrome(selectedDate, view, syncStatus);
-  renderBoard(state, selectedDate, { onAction: taskAction, onEdit: openTask });
+  renderBoard(state, selectedDate, { onAction: taskAction, onEdit: openTask, onMoveTask: moveTaskToLane });
   renderDay(state, selectedDate, {
     onHideEvent: hideEvent,
     onShowEvent: showEvent,
@@ -58,6 +58,11 @@ function taskAction(task, action) {
   moveTask(task, action, selectedDate);
   if (action === 'done') task.doneAt = Date.now();
   save();
+}
+
+function moveTaskToLane(taskId, status) {
+  const task = state.tasks.find(item => item.id === taskId);
+  if (task) taskAction(task, status);
 }
 
 function openTask(task) {

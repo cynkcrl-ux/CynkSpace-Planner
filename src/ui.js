@@ -2,6 +2,98 @@ import { dateInput, localDate, timeInput } from './model.js';
 
 const $ = selector => document.querySelector(selector);
 
+function bindBoardDragging(board, onMoveTask) {
+  if (board.dataset.dragBound) return;
+  board.dataset.dragBound = 'true';
+  let drag = null;
+
+  function clearDrag() {
+    if (!drag) return;
+    clearTimeout(drag.timer);
+    drag.card.classList.remove('is-pointer-pending', 'is-dragging');
+    drag.ghost?.remove();
+    board.querySelectorAll('.lane.is-drop-target').forEach(lane => lane.classList.remove('is-drop-target'));
+    drag = null;
+  }
+
+  function laneAt(x, y) {
+    const target = document.elementFromPoint(x, y)?.closest('.lane[data-status]');
+    return target && board.contains(target) ? target : null;
+  }
+
+  function updateDrag(x, y) {
+    if (!drag?.started) return;
+    drag.ghost.style.left = `${x + 14}px`;
+    drag.ghost.style.top = `${y + 14}px`;
+    board.querySelectorAll('.lane.is-drop-target').forEach(lane => lane.classList.remove('is-drop-target'));
+    const lane = laneAt(x, y);
+    if (lane) lane.classList.add('is-drop-target');
+  }
+
+  function startDrag() {
+    if (!drag || drag.started) return;
+    drag.started = true;
+    try { board.setPointerCapture(drag.pointerId); } catch {}
+    const rect = drag.card.getBoundingClientRect();
+    drag.ghost = drag.card.cloneNode(true);
+    drag.ghost.classList.remove('is-pointer-pending', 'is-dragging');
+    drag.ghost.classList.add('task-drag-preview');
+    drag.ghost.setAttribute('aria-hidden', 'true');
+    drag.ghost.style.width = `${rect.width}px`;
+    document.body.append(drag.ghost);
+    drag.card.classList.add('is-dragging');
+    updateDrag(drag.x, drag.y);
+  }
+
+  board.addEventListener('pointerdown', event => {
+    const card = event.target.closest?.('.task-card[data-task-id]');
+    if (!card || !board.contains(card) || event.button !== 0 || event.target.closest('button')) return;
+    const touch = event.pointerType !== 'mouse';
+    if (touch && !event.target.closest('.drag-handle')) return;
+    drag = {
+      card,
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
+      taskId: card.dataset.taskId,
+      startX: event.clientX,
+      startY: event.clientY,
+      x: event.clientX,
+      y: event.clientY,
+      started: false,
+      timer: null,
+      ghost: null
+    };
+    card.classList.add('is-pointer-pending');
+    if (touch) drag.timer = setTimeout(startDrag, 220);
+  }, { passive: true });
+
+  board.addEventListener('pointermove', event => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    if (!drag.started) {
+      if (Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < 6) return;
+      startDrag();
+    }
+    event.preventDefault();
+    updateDrag(drag.x, drag.y);
+  });
+
+  board.addEventListener('pointerup', event => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const targetLane = drag.started ? laneAt(event.clientX, event.clientY) : null;
+    const taskId = drag.taskId;
+    const status = targetLane?.dataset.status;
+    const moved = drag.started && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) >= 6 && status;
+    clearDrag();
+    if (moved) onMoveTask(taskId, status);
+  });
+
+  board.addEventListener('pointercancel', event => {
+    if (drag?.pointerId === event.pointerId) clearDrag();
+  });
+}
+
 function element(tag, className = '', text = '') {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -17,8 +109,14 @@ function dateLabel(value) {
 
 function card(task, actions, onAction, onEdit, selectedDate) {
   const root = element('article', `task-card${task.status === 'done' ? ' is-done' : ''}${task.dueDate && task.dueDate < localDate() && task.status !== 'done' ? ' is-overdue' : ''}`);
+  root.dataset.taskId = task.id;
+  const heading = element('div', 'task-card-heading');
+  const handle = element('span', 'drag-handle', '⠿');
+  handle.setAttribute('aria-hidden', 'true');
+  handle.title = 'Hold and drag to move';
   const title = element('h3', 'task-title', task.title);
-  root.append(title);
+  heading.append(handle, title);
+  root.append(heading);
   if (task.notes) root.append(element('p', 'task-notes', task.notes));
   const meta = element('div', 'task-meta');
   if (task.planDate && task.planDate !== selectedDate && task.status !== 'inbox') meta.append(element('span', 'meta-chip', dateLabel(task.planDate)));
@@ -41,8 +139,9 @@ function card(task, actions, onAction, onEdit, selectedDate) {
   return root;
 }
 
-function lane(title, count, items, emptyText) {
+function lane(title, count, items, emptyText, status) {
   const section = element('section', 'lane');
+  section.dataset.status = status;
   const heading = element('div', 'lane-header');
   const h = element('h2', 'lane-title', title);
   const badge = element('span', 'lane-count', String(count));
@@ -63,7 +162,7 @@ export function renderBoard(state, selectedDate, handlers) {
   const staleItems = state.tasks.filter(task => task.status === 'today' && task.planDate && task.planDate < selectedDate);
   const inboxItems = state.tasks.filter(task => task.status === 'inbox');
   const renderCards = (items, actions) => items.map(task => card(task, actions, handlers.onAction, handlers.onEdit, selectedDate));
-  const inbox = lane('Inbox', inboxItems.length + staleItems.length, [], 'Capture a task here. Decide later.');
+  const inbox = lane('Inbox', inboxItems.length + staleItems.length, [], 'Capture a task here. Decide later.', 'inbox');
   const inboxList = inbox.querySelector('.lane-cards');
   if (inboxItems.length) inboxList.replaceChildren(...renderCards(inboxItems, [{ id: 'today', label: 'Plan today' }]));
   if (staleItems.length) {
@@ -73,13 +172,14 @@ export function renderBoard(state, selectedDate, handlers) {
   if (!inboxItems.length && !staleItems.length) inboxList.replaceChildren(element('p', 'lane-empty', 'Capture a task here. Decide later.'));
   board.replaceChildren(
     inbox,
-    lane(selectedDate === localDate() ? 'Today' : dateLabel(selectedDate), todayItems.length, renderCards(todayItems, [{ id: 'doing', label: 'Start' }, { id: 'inbox', label: 'Not today', subtle: true }]), 'Choose a few tasks that fit around your commitments.'),
-    lane('Doing', doingItems.length, renderCards(doingItems, [{ id: 'done', label: 'Done' }, { id: 'today', label: 'Pause', subtle: true }]), 'Move one task here when you start.'),
-    lane('Done', doneItems.length, renderCards(doneItems, [{ id: 'today', label: 'Undo', subtle: true }]), 'Finished tasks show up here.')
+    lane(selectedDate === localDate() ? 'Today' : dateLabel(selectedDate), todayItems.length, renderCards(todayItems, [{ id: 'doing', label: 'Start' }, { id: 'inbox', label: 'Not today', subtle: true }]), 'Choose a few tasks that fit around your commitments.', 'today'),
+    lane('Doing', doingItems.length, renderCards(doingItems, [{ id: 'done', label: 'Done' }, { id: 'today', label: 'Pause', subtle: true }]), 'Move one task here when you start.', 'doing'),
+    lane('Done', doneItems.length, renderCards(doneItems, [{ id: 'today', label: 'Undo', subtle: true }]), 'Finished tasks show up here.', 'done')
   );
   const activeCount = state.tasks.filter(task => task.status !== 'done').length;
   $('#task-count').textContent = `${activeCount} active task${activeCount === 1 ? '' : 's'}`;
   $('#clear-done').hidden = !doneItems.length;
+  bindBoardDragging(board, handlers.onMoveTask);
 }
 
 function clock(timestamp) {
