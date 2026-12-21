@@ -86,9 +86,45 @@ function clock(timestamp) {
   return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(timestamp));
 }
 
-function eventRow(item, kind, onHide, onDelete) {
+function eventRow(item, kind, handlers) {
   const row = element('article', `agenda-row ${kind}${item.allDay ? ' all-day' : ''}`);
   row.dataset.id = item.id;
+  row.dataset.kind = kind;
+  if (kind === 'commitment' && item.source === 'manual') {
+    row.draggable = true;
+    row.classList.add('is-draggable');
+    row.title = 'Drag above or below another item to move this commitment';
+    row.addEventListener('dragstart', event => {
+      if (event.target.closest?.('button')) {
+        event.preventDefault();
+        return;
+      }
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', JSON.stringify({ id: item.id, kind }));
+      row.classList.add('is-dragging');
+    });
+    row.addEventListener('dragend', () => row.classList.remove('is-dragging'));
+  }
+  row.addEventListener('dragover', event => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    row.parentElement.querySelectorAll('.drop-before, .drop-after').forEach(target => target.classList.remove('drop-before', 'drop-after'));
+    const position = event.clientY < row.getBoundingClientRect().top + row.getBoundingClientRect().height / 2 ? 'drop-before' : 'drop-after';
+    row.classList.add(position);
+  });
+  row.addEventListener('dragleave', event => {
+    if (!row.contains(event.relatedTarget)) row.classList.remove('drop-before', 'drop-after');
+  });
+  row.addEventListener('drop', event => {
+    event.preventDefault();
+    const position = row.classList.contains('drop-before') ? 'before' : 'after';
+    row.classList.remove('drop-before', 'drop-after');
+    try {
+      handlers.onMoveCommitment(JSON.parse(event.dataTransfer.getData('text/plain')), item, kind, position);
+    } catch {
+      return;
+    }
+  });
   row.append(element('div', 'agenda-time', item.allDay ? 'All day' : `${clock(item.startAt)}–${clock(item.endAt)}`));
   const body = element('div');
   body.append(element('div', 'agenda-title', item.title));
@@ -99,15 +135,15 @@ function eventRow(item, kind, onHide, onDelete) {
     const hide = element('button', '', 'Hide');
     hide.type = 'button';
     hide.setAttribute('aria-label', `Hide ${item.title}`);
-    hide.addEventListener('click', () => onHide(item.id));
+    hide.addEventListener('click', () => handlers.onHideEvent(item.id));
     actions.append(hide);
   } else if (item.source === 'manual') {
     const edit = element('button', '', 'Edit');
     edit.type = 'button';
-    edit.addEventListener('click', () => onDelete(item, 'edit'));
+    edit.addEventListener('click', () => handlers.onEventAction(item, 'edit'));
     const remove = element('button', '', 'Delete');
     remove.type = 'button';
-    remove.addEventListener('click', () => onDelete(item, 'delete'));
+    remove.addEventListener('click', () => handlers.onEventAction(item, 'delete'));
     actions.append(edit, remove);
   }
   row.append(actions);
@@ -126,7 +162,7 @@ export function renderDay(state, selectedDate, handlers) {
   ].sort((a, b) => a.item.startAt - b.item.startAt);
   agenda.replaceChildren();
   if (!rows.length) agenda.append(element('div', 'agenda-empty', 'No commitments yet. Import your school schedule or add one when something comes up.'));
-  else agenda.append(...rows.map(({ item, kind }) => eventRow(item, kind, handlers.onHideEvent, handlers.onEventAction)));
+  else agenda.append(...rows.map(({ item, kind }) => eventRow(item, kind, handlers)));
   const dayTasks = state.tasks.filter(task => task.status === 'today' && task.planDate === selectedDate && !task.scheduledAt);
   const unplanned = $('#unplanned-tasks');
   unplanned.replaceChildren();
@@ -155,7 +191,7 @@ export function renderDay(state, selectedDate, handlers) {
     return row;
   }));
   const commitmentCount = events.length;
-  $('#day-summary').textContent = `${commitmentCount} commitment${commitmentCount === 1 ? '' : 's'} · ${scheduledTasks.length} task${scheduledTasks.length === 1 ? '' : 's'} planned at a time`;
+  $('#day-summary').textContent = `${commitmentCount} commitment${commitmentCount === 1 ? '' : 's'} · ${scheduledTasks.length} task${scheduledTasks.length === 1 ? '' : 's'} planned at a time · Drag personal commitments above or below another item to move them`;
 }
 
 export function renderChrome(selectedDate, view, status) {

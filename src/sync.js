@@ -10,7 +10,7 @@ let conflict = false;
 let connectionPromise = null;
 
 const config = {
-  apiKey: 'AIzaSyDhRplzA1F1R6FXW7j8OyE27InLhRNfs',
+  apiKey: 'AIzaSyDhRplzF1AzR1F6FXW7j8OyE27InLhRNfs',
   authDomain: 'cynkspace-cefaf.firebaseapp.com',
   projectId: 'cynkspace-cefaf',
   storageBucket: 'cynkspace-cefaf.firebasestorage.app',

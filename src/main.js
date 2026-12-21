@@ -13,6 +13,22 @@ let editingTaskId = null;
 let editingEventId = null;
 let syncConflict = null;
 let mutationTimer;
+let themePreference = 'system';
+try {
+  const savedTheme = localStorage.getItem('cynkspace-theme');
+  if (savedTheme === 'dark' || savedTheme === 'light') themePreference = savedTheme;
+} catch {}
+
+function applyTheme() {
+  const dark = themePreference === 'dark' || (themePreference === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  const button = $('#theme-toggle');
+  button.textContent = dark ? '☀' : '☾';
+  button.setAttribute('aria-label', `Switch to ${dark ? 'light' : 'dark'} mode`);
+  button.title = `Switch to ${dark ? 'light' : 'dark'} mode`;
+  button.setAttribute('aria-pressed', String(dark));
+  document.querySelector('meta[name="theme-color"]').content = dark ? '#171d19' : '#f4f6f4';
+}
 
 function render() {
   renderChrome(selectedDate, view, syncStatus);
@@ -21,7 +37,8 @@ function render() {
     onHideEvent: hideEvent,
     onShowEvent: showEvent,
     onEventAction: eventAction,
-    onEditTask: openTask
+    onEditTask: openTask,
+    onMoveCommitment: moveCommitment
   });
 }
 
@@ -122,6 +139,36 @@ function saveEvent(event) {
   closeDialog('event-dialog');
 }
 
+function moveCommitment(dragged, target, targetKind, position) {
+  if (dragged?.kind !== 'commitment') return;
+  const moving = state.events.find(item => item.id === dragged.id && item.source === 'manual');
+  if (!moving || (targetKind === 'commitment' && target.id === moving.id)) return;
+
+  const duration = moving.endAt - moving.startAt;
+  const startAt = position === 'before' ? target.startAt - duration : target.endAt;
+  const endAt = startAt + duration;
+  const dayStart = new Date(`${selectedDate}T00:00:00`).getTime();
+  const dayEndDate = new Date(`${selectedDate}T00:00:00`);
+  dayEndDate.setDate(dayEndDate.getDate() + 1);
+  const dayEnd = dayEndDate.getTime();
+  if (startAt < dayStart || endAt > dayEnd) {
+    showNotice('There is not enough room for that commitment on this day.');
+    return;
+  }
+
+  const overlapsEvent = state.events.some(item => item.id !== moving.id && startAt < item.endAt && endAt > item.startAt);
+  const overlapsTask = state.tasks.some(task => task.status !== 'done' && task.status !== 'inbox' && task.scheduledAt && startAt < task.scheduledAt + (task.estimate || 30) * 60000 && endAt > task.scheduledAt);
+  if (overlapsEvent || overlapsTask) {
+    showNotice('That time overlaps another item; the commitment was not moved.');
+    return;
+  }
+
+  moving.startAt = startAt;
+  moving.endAt = endAt;
+  save();
+  showNotice('Commitment moved.');
+}
+
 function eventAction(event, action) {
   if (action === 'edit') openEvent(event);
   else if (action === 'delete' && confirm(`Delete “${event.title}”?`)) {
@@ -168,6 +215,15 @@ function replaceState(next) {
   saveLocal(state);
   render();
 }
+
+$('#theme-toggle').addEventListener('click', () => {
+  themePreference = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  try { localStorage.setItem('cynkspace-theme', themePreference); } catch {}
+  applyTheme();
+});
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  if (themePreference === 'system') applyTheme();
+});
 
 $('#quick-form').addEventListener('submit', addTask);
 $('#previous-day').addEventListener('click', () => shiftDate(-1));
@@ -279,5 +335,6 @@ startSync({
   onConflict: showConflict
 });
 
+applyTheme();
 render();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
