@@ -1,4 +1,4 @@
-const CACHE = 'cynkspace-planner-v2';
+const CACHE = 'cynkspace-planner-v3';
 const ASSETS = ['./', './index.html', './styles.css', './manifest.webmanifest', './src/main.js', './src/model.js', './src/storage.js', './src/sync.js', './src/ics.js', './src/ui.js', './icon-192.png'];
 
 self.addEventListener('install', event => {
