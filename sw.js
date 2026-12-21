@@ -1,7 +1,26 @@
-const C='cynkspace-v1';
-self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(['./','index.html','manifest.webmanifest','icon-192.png'])));self.skipWaiting()});
-self.addEventListener('activate',e=>e.waitUntil(clients.claim()));
-self.addEventListener('fetch',e=>{const u=new URL(e.request.url);
-  if(e.request.method!=='GET'||!(u.origin===location.origin||u.href.includes('gstatic.com/firebasejs')))return;
-  e.respondWith(caches.open(C).then(async c=>{const hit=await c.match(e.request);
-    const net=fetch(e.request).then(r=>{if(r.ok)c.put(e.request,r.clone());return r}).catch(()=>hit);return hit||net}))});
+const CACHE = 'cynkspace-planner-v2';
+const ASSETS = ['./', './index.html', './styles.css', './manifest.webmanifest', './src/main.js', './src/model.js', './src/storage.js', './src/sync.js', './src/ics.js', './src/ui.js', './icon-192.png'];
+
+self.addEventListener('install', event => {
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)));
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', event => {
+  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('cynkspace-') && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim()));
+});
+
+self.addEventListener('fetch', event => {
+  const request = event.request;
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || (url.origin !== self.location.origin && !url.href.includes('gstatic.com/firebasejs'))) return;
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    const cached = await cache.match(request);
+    const network = fetch(request).then(response => {
+      if (response.ok) cache.put(request, response.clone());
+      return response;
+    }).catch(() => cached);
+    return cached || network;
+  })());
+});

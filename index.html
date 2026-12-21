@@ -1,189 +1,113 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0f8fc0"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png">
-<title>CynkSpace Planner</title>
-<style>
-:root{--bg:#f6f9fb;--fg:#0d2230;--mut:#5d7384;--card:#fff;--line:#d5e1e9;--acc:#0f8fc0}
-@media(prefers-color-scheme:dark){:root{--bg:#0b141b;--fg:#e4f0f7;--mut:#8aa3b3;--card:#12212b;--line:#1f3442;--acc:#37b7e6}}
-*{box-sizing:border-box}
-body{margin:0;font:14px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--fg);height:100dvh;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-header{display:flex;gap:6px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
-button,input,select,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:5px 9px}
-button{cursor:pointer}button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
-:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
-.sp{flex:1}
-main{flex:1;display:flex;min-height:0}
-aside{width:250px;border-right:1px solid var(--line);padding:10px;overflow:auto}
-aside input{width:100%;margin-bottom:8px}
-aside h4{margin:0 0 6px;color:var(--mut);font-weight:500}
-#view{flex:1;overflow:auto}
-.task{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--c,var(--acc));border-radius:6px;padding:6px 8px;margin-bottom:6px;cursor:grab;display:flex;gap:8px;align-items:flex-start}
-.task div{flex:1}.task small{display:block;color:var(--mut)}.task.done b{text-decoration:line-through;opacity:.6}
-.cal{display:grid;grid-template-columns:48px repeat(var(--n),minmax(90px,1fr))}
-.hd{position:sticky;top:0;background:var(--bg);padding:6px;text-align:center;border-bottom:1px solid var(--line);z-index:5}
-.hd.today{color:var(--acc);font-weight:700}
-.hrs div{height:48px;font-size:11px;color:var(--mut);text-align:right;padding-right:6px}
-.col{position:relative;height:1152px;border-left:1px solid var(--line);background:repeating-linear-gradient(var(--line) 0 1px,transparent 1px 48px)}
-.ev{position:absolute;border-radius:5px;background:var(--c);color:#fff;padding:2px 5px;font-size:12px;overflow:hidden;cursor:grab;border:1px solid var(--bg)}
-.ev i{position:absolute;left:0;right:0;bottom:0;height:7px;cursor:ns-resize}
-.ev.done{opacity:.5;text-decoration:line-through}
-.board{display:flex;gap:12px;padding:12px;min-height:100%}
-.lane{flex:1;min-width:200px;background:color-mix(in srgb,var(--line) 35%,transparent);border-radius:8px;padding:8px}
-.lane h3{margin:0 0 8px;font-size:14px}
-dialog{border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--fg);width:min(380px,92vw)}
-dialog label{display:block;margin:6px 0}dialog input,dialog select,dialog textarea{width:100%}
-dialog menu{display:flex;gap:6px;padding:0;margin:10px 0 0}
-#tg{display:none}.hide{display:none!important}
-.task,.ev{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
-#view{overscroll-behavior:contain}
-.hrs{position:sticky;left:0;background:var(--bg);z-index:4}.cal>.hd:first-child{left:0;z-index:6}
-.ev i{height:14px;touch-action:none}
-@media(pointer:coarse){button,input,select{min-height:40px}.ev i{height:20px}}
-@media(max-width:700px){#tg{display:inline-block}header{gap:4px;padding:6px 8px}main{flex-direction:column}aside{order:2;width:auto;max-height:30vh;border-right:0;border-top:1px solid var(--line)}}
-</style></head><body>
-<header>
-<button data-v="day">Day</button><button data-v="week">Week</button><button data-v="board">Board</button>
-<button id="prev" aria-label="Previous">‹</button><button id="today">Today</button><button id="next" aria-label="Next">›</button><b id="lbl"></b><button id="tg">Tasks</button>
-<span class="sp"></span><button id="exp">Export</button><button id="imp">Import</button><input type="file" id="file" hidden accept=".json"><button id="login">Sign in with Google</button>
-</header>
-<main><aside id="aside"><input id="add" placeholder="Add a task, e.g. Report #maths"><h4>Unscheduled</h4><div id="list"></div></aside><div id="view"></div></main>
-<dialog id="dlg"><form method="dialog" id="f">
-<label>Title<input name="title" required></label>
-<label>Tag<input name="tag"></label>
-<label>Status<select name="status"><option>todo<option>doing<option>done</select></label>
-<label>Start<input type="datetime-local" name="start"></label>
-<label>End<input type="datetime-local" name="end"></label>
-<label>Due<input type="date" name="due"></label>
-<label>Notes<textarea name="notes" rows="3"></textarea></label>
-<menu><button value="save" class="on">Save</button><button type="button" id="del">Delete</button><button value="x" formnovalidate>Cancel</button></menu>
-</form></dialog>
-<script type="module">
-import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
-import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import {getFirestore,doc,setDoc,onSnapshot} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-const app=initializeApp({apiKey:"AIzaSyDhRplzF1AzR1F6FXW7j8OyE27InLhRNfs",authDomain:"cynkspace-cefaf.firebaseapp.com",projectId:"cynkspace-cefaf",storageBucket:"cynkspace-cefaf.firebasestorage.app",messagingSenderId:"512161164667",appId:"1:512161164667:web:0ffd62be1cca68477c61de"});
-const auth=getAuth(app),db=getFirestore(app);
-const $=s=>document.querySelector(s),H=48,DAY=864e5;
-let S;try{S=JSON.parse(localStorage.planner)}catch{S={items:[],t:0}}
-let view=innerWidth<700?'day':'week',anchor=new Date(),user=null,unsub,timer,cur,isNew;
-const by=id=>S.items.find(i=>i.id===id);
-const mk=(cls,txt,tag='div')=>{const e=document.createElement(tag);e.className=cls;if(txt!=null)e.textContent=txt;return e};
-const col=t=>`hsl(${Math.abs([...(t||'x')].reduce((a,c)=>(a*31+c.charCodeAt(0))|0,7))%360} 55% 42%)`;
-const sod=d=>{d=new Date(d);d.setHours(0,0,0,0);return d.getTime()};
-const fmt=t=>t?new Date(t-new Date(t).getTimezoneOffset()*6e4).toISOString().slice(0,16):'';
-const hm=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
-const remote=()=>doc(db,'users',user.uid,'data','planner');
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f4f6f4">
+  <meta name="description" content="A simple personal planner for tasks and the time you already have committed.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+  <title>CynkSpace Planner</title>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="CynkSpace Planner home"><span class="brand-mark">c</span><span>Planner</span></a>
+    <nav class="view-switch" aria-label="Planner view">
+      <button class="tab is-active" data-view="board" type="button">Board</button>
+      <button class="tab" data-view="day" type="button">Day</button>
+    </nav>
+    <div class="date-controls" aria-label="Selected day">
+      <button class="icon-button" id="previous-day" type="button" aria-label="Previous day">‹</button>
+      <button class="date-label" id="date-label" type="button" aria-label="Go to today"></button>
+      <button class="icon-button" id="next-day" type="button" aria-label="Next day">›</button>
+    </div>
+    <div class="top-actions">
+      <span id="sync-status" class="sync-status" role="status">Saved on this device</span>
+      <button class="quiet-button" id="login" type="button">Sign in to sync</button>
+      <details class="more-menu">
+        <summary class="icon-button" aria-label="More options">···</summary>
+        <div class="menu-panel">
+          <button id="import-schedule" type="button">Import school schedule (.ics)</button>
+          <button id="export-backup" type="button">Download backup</button>
+          <button id="import-backup" type="button">Restore backup</button>
+          <button id="add-event" type="button">Add a commitment</button>
+        </div>
+      </details>
+      <input id="ics-file" type="file" accept=".ics,text/calendar" hidden>
+      <input id="backup-file" type="file" accept=".json,application/json" hidden>
+    </div>
+  </header>
 
-function save(){S.t=Date.now();localStorage.planner=JSON.stringify(S);render();
-  if(user){clearTimeout(timer);timer=setTimeout(()=>setDoc(remote(),S).catch(console.error),400)}}
+  <main>
+    <div id="notice" class="notice" role="status" hidden></div>
+    <section id="board-view" class="page-view" aria-labelledby="board-title">
+      <div class="page-heading">
+        <div><p class="eyebrow">A small plan for a real day</p><h1 id="board-title">Your board</h1></div>
+        <form id="quick-form" class="quick-form">
+          <label class="sr-only" for="quick-title">Add a task to your inbox</label>
+          <input id="quick-title" name="title" maxlength="180" placeholder="Add a task to your inbox…" autocomplete="off" required>
+          <button class="primary-button" type="submit">Add task</button>
+        </form>
+      </div>
+      <p class="board-hint">Choose a few tasks for today. Move one to Doing when you start.</p>
+      <div id="board" class="board" aria-label="Task board"></div>
+      <div class="board-footer"><span id="task-count"></span><button id="clear-done" class="text-button" type="button" hidden>Clear completed tasks</button></div>
+    </section>
 
-onAuthStateChanged(auth,u=>{user=u;unsub&&unsub();$('#login').textContent=u?'Sign out':'Sign in with Google';
-  if(u)unsub=onSnapshot(remote(),s=>{
-    if(s.metadata.hasPendingWrites)return;
-    const r=s.data();
-    if(!r||r.t<S.t){setDoc(remote(),S).catch(console.error);return}
-    if(r.t>S.t){S=r;localStorage.planner=JSON.stringify(S);render()}
-  })});
-$('#login').onclick=()=>user?signOut(auth):signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>{if(e.code!=='auth/popup-closed-by-user')alert(e.code==='auth/popup-blocked'?'Allow popups for this site, then try again':e.message)});
+    <section id="day-view" class="page-view" aria-labelledby="day-title" hidden>
+      <div class="page-heading day-heading">
+        <div><p class="eyebrow">Your commitments and planned work</p><h1 id="day-title"></h1></div>
+        <button class="secondary-button" id="day-add-event" type="button">+ Add commitment</button>
+      </div>
+      <p id="day-summary" class="board-hint"></p>
+      <div id="agenda" class="agenda"></div>
+      <section class="unplanned-section" aria-labelledby="unplanned-title">
+        <div><h2 id="unplanned-title">Planned for this day, no time set</h2><p>These tasks are on your plan but not tied to a specific hour.</p></div>
+        <div id="unplanned-tasks" class="unplanned-list"></div>
+      </section>
+      <details id="hidden-events-panel" class="hidden-events-panel" hidden>
+        <summary id="hidden-events-label">Hidden schedule events</summary>
+        <div id="hidden-events-list"></div>
+      </details>
+    </section>
+  </main>
 
-function days(){const b=new Date(anchor);b.setHours(0,0,0,0);const n=view==='day'?1:7;if(n>1)b.setDate(b.getDate()-(b.getDay()+6)%7);
-  return Array.from({length:n},(_,i)=>{const d=new Date(b);d.setDate(b.getDate()+i);return d.getTime()})}
+  <dialog id="task-dialog" class="form-dialog">
+    <form id="task-form">
+      <div class="dialog-heading"><div><p class="eyebrow">Task</p><h2 id="task-dialog-title">Edit task</h2></div><button class="icon-button" type="button" data-close="task-dialog" aria-label="Close">×</button></div>
+      <label>What needs doing?<input name="title" maxlength="180" required></label>
+      <label>Notes <span class="optional">optional</span><textarea name="notes" rows="3" maxlength="2000" placeholder="Keep this short and useful"></textarea></label>
+      <div class="form-grid">
+        <label>Plan for <span class="optional">optional</span><input name="planDate" type="date"></label>
+        <label>Deadline <span class="optional">optional</span><input name="dueDate" type="date"></label>
+        <label>Start time <span class="optional">optional</span><input name="plannedTime" type="time"></label>
+        <label>Time needed <span class="optional">optional</span><input name="estimate" type="number" min="5" max="480" step="5" placeholder="30 min"></label>
+      </div>
+      <p class="form-help">A plan date is when you want to work on it. A deadline is when it must be done.</p>
+      <div class="dialog-actions"><button class="text-button danger" id="delete-task" type="button">Delete</button><span class="action-spacer"></span><button class="secondary-button" type="button" data-close="task-dialog">Cancel</button><button class="primary-button" type="submit">Save task</button></div>
+    </form>
+  </dialog>
 
-function layout(evs){evs.sort((a,b)=>a.start-b.start||b.end-a.end);const cl=[];let end=0;
-  for(const e of evs){if(!cl.length||e.start>=end){cl.push([]);end=0}
-    const c=cl.at(-1);let k=0;while(c.some(x=>x.k===k&&x.end>e.start))k++;e.k=k;c.push(e);end=Math.max(end,e.end)}
-  cl.forEach(c=>{const n=Math.max(...c.map(x=>x.k))+1;c.forEach(x=>x.n=n)})}
+  <dialog id="event-dialog" class="form-dialog">
+    <form id="event-form">
+      <div class="dialog-heading"><div><p class="eyebrow">Personal commitment</p><h2 id="event-dialog-title">Add commitment</h2></div><button class="icon-button" type="button" data-close="event-dialog" aria-label="Close">×</button></div>
+      <label>What is it?<input name="title" maxlength="180" required placeholder="Appointment, commute, family…"></label>
+      <div class="form-grid">
+        <label>Starts<input name="start" type="datetime-local" required></label>
+        <label>Ends<input name="end" type="datetime-local" required></label>
+      </div>
+      <p class="form-help">Commitments stay separate from tasks and can’t be moved by board actions.</p>
+      <div class="dialog-actions"><button class="text-button danger" id="delete-event" type="button">Delete</button><span class="action-spacer"></span><button class="secondary-button" type="button" data-close="event-dialog">Cancel</button><button class="primary-button" type="submit">Save commitment</button></div>
+    </form>
+  </dialog>
 
-const slot=(y,c)=>Math.max(0,Math.min(95,Math.round((y-c.getBoundingClientRect().top)/H*4)))*9e5;
+  <dialog id="conflict-dialog" class="form-dialog small-dialog">
+    <div class="dialog-heading"><div><p class="eyebrow">Sync check</p><h2>Different plans found</h2></div></div>
+    <p>This device and your synced planner both changed. Choose which copy to keep; neither will be replaced until you decide.</p>
+    <div class="dialog-actions"><button class="secondary-button" id="keep-device" type="button">Keep this device</button><button class="primary-button" id="use-cloud" type="button">Use synced copy</button></div>
+  </dialog>
 
-function cal(){const ds=days(),el=mk('cal');el.style.setProperty('--n',ds.length);
-  el.append(mk('hd'));
-  ds.forEach(d=>el.append(mk('hd'+(sod(new Date())===d?' today':''),new Date(d).toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'}))));
-  const hrs=mk('hrs');for(let h=0;h<24;h++)hrs.append(mk('',h+':00'));el.append(hrs);
-  ds.forEach(d=>{const c=mk('col');c.dataset.d=d;
-    const evs=S.items.filter(i=>i.start&&sod(i.start)===d).map(i=>({...i}));layout(evs);
-    evs.forEach(e=>{const it=by(e.id),v=mk('ev'+(e.status==='done'?' done':''));
-      v.style.cssText=`--c:${col(e.tag)};top:${(e.start-d)/36e5*H}px;height:${Math.max((e.end-e.start)/36e5*H,18)}px;left:${e.k/e.n*100}%;width:${100/e.n}%`;
-      v.title=`${hm(e.start)}–${hm(e.end)}`;v.append(mk('',e.title,'b'));pdrag(v,e.id);v.onclick=()=>{if(!dragged)edit(it)};
-      const h=mk('','','i');h.onclick=x=>x.stopPropagation();
-      h.onpointerdown=x=>{x.preventDefault();x.stopPropagation();h.setPointerCapture(x.pointerId);
-        h.onpointermove=m=>{it.end=Math.max(it.start+9e5,d+slot(m.clientY,c)+9e5);v.style.height=(it.end-it.start)/36e5*H+'px'};
-        h.onpointerup=()=>{h.onpointermove=h.onpointerup=null;save()}};
-      v.append(h);c.append(v)});
-        c.onclick=x=>{if(x.target!==c)return;const s=d+slot(x.clientY,c);edit({id:uid(),title:'',tag:'',status:'todo',start:s,end:s+36e5,due:'',notes:''},true)};
-    el.append(c)});
-  return el}
-
-function card(i){const t=mk('task'+(i.status==='done'?' done':''));t.style.setProperty('--c',col(i.tag));pdrag(t,i.id);t.onclick=()=>{if(!dragged)edit(i)};
-  const cb=mk('','','input');cb.type='checkbox';cb.checked=i.status==='done';cb.onclick=e=>e.stopPropagation();
-  cb.onchange=()=>{i.status=cb.checked?'done':'todo';save()};
-  const b=mk('');b.append(mk('',i.title,'b'));
-  const meta=[i.tag&&'#'+i.tag,i.due&&'due '+i.due,i.start&&new Date(i.start).toLocaleDateString()+' '+hm(i.start)].filter(Boolean).join('  ');
-  if(meta)b.append(mk('',meta,'small'));t.append(cb,b);return t}
-
-function board(){const el=mk('board');
-  for(const st of['todo','doing','done']){const l=mk('lane');l.append(mk('',st,'h3'));
-    S.items.filter(i=>i.status===st).forEach(i=>l.append(card(i)));
-    l.dataset.st=st;
-    el.append(l)}
-  return el}
-
-function render(){
-  document.querySelectorAll('[data-v]').forEach(b=>b.classList.toggle('on',b.dataset.v===view));
-  $('#lbl').textContent=view==='board'?'':new Date(days()[0]).toLocaleDateString(undefined,{month:'long',year:'numeric',day:view==='day'?'numeric':undefined});
-  $('#list').replaceChildren(...S.items.filter(i=>!i.start&&i.status!=='done').sort((a,b)=>(a.due||'9')>(b.due||'9')?1:-1).map(card));
-  const v=$('#view'),st=v.scrollTop;v.replaceChildren(view==='board'?board():cal());v.scrollTop=st}
-
-let dragged=false;
-function pdrag(el,id){el.addEventListener('pointerdown',e=>{
-  if(e.button>0||e.target.closest('input,i'))return;
-  const touch=e.pointerType==='touch',sx=e.clientX,sy=e.clientY,off=sy-el.getBoundingClientRect().top,v=$('#view');
-  let on=false,tm,ghost,px=sx,py=sy;
-  const tick=()=>{if(!on)return;const r=v.getBoundingClientRect();
-    v.scrollTop+=py<r.top+50?-10:py>r.bottom-50?10:0;v.scrollLeft+=px<r.left+40?-10:px>r.right-40?10:0;requestAnimationFrame(tick)};
-  const place=()=>ghost.style.transform=`translate(${px-30}px,${py-off}px)`;
-  const start=()=>{on=true;ghost=el.cloneNode(true);
-    ghost.style.cssText=`position:fixed;left:0;top:0;width:${Math.min(el.offsetWidth,220)}px;height:${el.offsetHeight}px;pointer-events:none;opacity:.85;z-index:99`;
-    document.body.append(ghost);el.style.opacity=.4;navigator.vibrate?.(20);place();tick()};
-  const mv=m=>{px=m.clientX;py=m.clientY;if(on)place();else if(Math.hypot(px-sx,py-sy)>(touch?8:4))touch?stop():start()};
-  const tmv=t=>{if(on)t.preventDefault()};
-  const stop=()=>{clearTimeout(tm);removeEventListener('pointermove',mv);removeEventListener('pointerup',up);removeEventListener('pointercancel',stop);removeEventListener('touchmove',tmv);
-    on=false;ghost?.remove();el.style.opacity=''};
-  const up=u=>{const was=on;stop();if(was){dragged=true;setTimeout(()=>dragged=false,150);drop(u.clientX,u.clientY,id,off)}};
-  addEventListener('pointermove',mv);addEventListener('pointerup',up);addEventListener('pointercancel',stop);addEventListener('touchmove',tmv,{passive:false});
-  if(touch)tm=setTimeout(start,350)});
-  el.addEventListener('contextmenu',e=>e.preventDefault())}
-function drop(x,y,id,off){const it=by(id),t=document.elementFromPoint(x,y);if(!it||!t)return;
-  const c=t.closest('.col'),l=t.closest('.lane');
-  if(c){const dur=it.start?it.end-it.start:36e5;it.start=+c.dataset.d+slot(y-off,c);it.end=it.start+dur;save()}
-  else if(l){it.status=l.dataset.st;save()}
-  else if(t.closest('#aside')){it.start=it.end=null;save()}}
-$('#tg').onclick=()=>$('#aside').classList.toggle('hide');
-let sx0,sy0;
-$('#view').addEventListener('touchstart',e=>{sx0=e.touches[0].clientX;sy0=e.touches[0].clientY},{passive:true});
-$('#view').addEventListener('touchend',e=>{if(view!=='day'||dragged)return;const t=e.changedTouches[0],dx=t.clientX-sx0;
-  if(Math.abs(dx)>90&&Math.abs(t.clientY-sy0)<40)step(dx<0?1:-1)},{passive:true});
-if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
-$('#add').onkeydown=e=>{const v=e.target.value.trim();if(e.key!=='Enter'||!v)return;
-  const tag=(v.match(/#(\S+)/)||[])[1]||'';
-  S.items.push({id:uid(),title:v.replace(/#\S+/,'').trim()||v,tag,status:'todo',start:null,end:null,due:'',notes:''});e.target.value='';save()};
-
-function uid(){return Math.random().toString(36).slice(2,10)}
-function edit(it,n){cur=it;isNew=!!n;const f=$('#f');
-  for(const k of['title','tag','status','due','notes'])f[k].value=it[k]||'';
-  f.start.value=fmt(it.start);f.end.value=fmt(it.end);$('#del').style.display=n?'none':'';$('#dlg').showModal()}
-$('#f').onsubmit=e=>{if(e.submitter?.value!=='save')return;const f=e.target;
-  for(const k of['title','tag','status','due','notes'])cur[k]=f[k].value.trim();
-  cur.start=f.start.value?new Date(f.start.value).getTime():null;
-  cur.end=cur.start?(f.end.value?new Date(f.end.value).getTime():cur.start+36e5):null;
-  if(cur.end&&cur.end<=cur.start)cur.end=cur.start+36e5;
-  if(isNew)S.items.push(cur);save()};
-$('#del').onclick=()=>{S.items=S.items.filter(i=>i!==cur);$('#dlg').close();save()};
-
-document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{view=b.dataset.v;render()});
-const step=n=>{anchor.setDate(anchor.getDate()+n*(view==='day'?1:7));render()};
-$('#prev').onclick=()=>step(-1);$('#next').onclick=()=>step(1);$('#today').onclick=()=>{anchor=new Date();render()};
-$('#exp').onclick=()=>{const a=mk('','','a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S,null,1)],{type:'application/json'}));a.download='planner-backup.json';a.click()};
-$('#imp').onclick=()=>$('#file').click();
-$('#file').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(Array.isArray(d.items)){S={items:d.items,t:0};save()}}catch{alert('Not a valid backup file')}};
-render();$('#view').scrollTop=7*H;
-</script></body></html>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
