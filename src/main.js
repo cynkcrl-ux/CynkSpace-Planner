@@ -13,6 +13,7 @@ let editingTaskId = null;
 let editingEventId = null;
 let syncConflict = null;
 let mutationTimer;
+let serviceWorkerUpdatePending = false;
 let themePreference = 'system';
 try {
   const savedTheme = localStorage.getItem('cynkspace-theme');
@@ -28,6 +29,11 @@ function applyTheme() {
   button.title = `Switch to ${dark ? 'light' : 'dark'} mode`;
   button.setAttribute('aria-pressed', String(dark));
   document.querySelector('meta[name="theme-color"]').content = dark ? '#171d19' : '#f4f6f4';
+}
+
+function reloadForServiceWorkerUpdate() {
+  if (!serviceWorkerUpdatePending || document.querySelector('dialog[open]') || $('#quick-title').value.trim()) return;
+  window.location.reload();
 }
 
 function render() {
@@ -201,6 +207,7 @@ function addTask(event) {
   input.value = '';
   save();
   input.focus();
+  reloadForServiceWorkerUpdate();
 }
 
 function shiftDate(amount) {
@@ -231,6 +238,7 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () 
 });
 
 $('#quick-form').addEventListener('submit', addTask);
+$('#quick-title').addEventListener('input', reloadForServiceWorkerUpdate);
 $('#previous-day').addEventListener('click', () => shiftDate(-1));
 $('#next-day').addEventListener('click', () => shiftDate(1));
 $('#date-label').addEventListener('click', () => { selectedDate = localDate(); render(); });
@@ -256,7 +264,10 @@ $('#delete-event').addEventListener('click', () => {
   }
 });
 document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => closeDialog(button.dataset.close)));
-document.querySelectorAll('dialog').forEach(dialog => dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); }));
+document.querySelectorAll('dialog').forEach(dialog => {
+  dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+  dialog.addEventListener('close', reloadForServiceWorkerUpdate);
+});
 $('#clear-done').addEventListener('click', () => {
   const doneToday = state.tasks.filter(task => task.status === 'done' && (!task.doneAt || localDate(new Date(task.doneAt)) === selectedDate));
   if (doneToday.length && confirm(`Remove ${doneToday.length} completed task${doneToday.length === 1 ? '' : 's'} from this device and sync?`)) {
@@ -342,4 +353,20 @@ startSync({
 
 applyTheme();
 render();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  let hadController = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) {
+      hadController = true;
+      return;
+    }
+    serviceWorkerUpdatePending = true;
+    if (document.querySelector('dialog[open]') || $('#quick-title').value.trim()) {
+      showNotice('An update is ready. It will load after you finish your current edits.');
+    }
+    reloadForServiceWorkerUpdate();
+  });
+  navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+    .then(registration => registration.update())
+    .catch(() => {});
+}
