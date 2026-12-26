@@ -1,8 +1,24 @@
-import { createEvent, createTask, dateInput, dateTime, dayBounds, localDate, moveTask, normalizeState, taskEndTime, timeInput } from './model.js';
+import {
+  createEvent,
+  createTask,
+  dateInput,
+  dateTime,
+  dayBounds,
+  localDate,
+  moveTask,
+  normalizeState,
+  shiftLocalDate,
+  spawnNextRepeat,
+  taskEndTime,
+  timeInput,
+  toggleChecklistLine
+} from './model.js';
 import { STORAGE_KEY, downloadBackup, loadLocal, readBackup, saveLocal } from './storage.js';
 import { MAX_ICS_BYTES, parseIcs } from './ics.js';
-import { $, renderBoard, renderChrome, renderDay, showNotice } from './ui.js';
+import { $, renderBoard, renderChrome, renderDay, renderWeekStrip, showNotice } from './ui.js';
 import { queueSync, startSync, toggleGoogleSignIn } from './sync.js';
+
+const SHORT_DATE_FMT = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 
 let state = loadLocal();
 let selectedDate = localDate();
@@ -42,15 +58,25 @@ function closeMenu() {
 
 function render() {
   renderChrome(selectedDate, view, syncStatus);
+  renderWeekStrip(state, selectedDate, date => {
+    selectedDate = date;
+    render();
+  });
   if (view === 'board') {
-    renderBoard(state, selectedDate, { onAction: taskAction, onEdit: openTask, onMoveTask: moveTaskToLane });
+    renderBoard(state, selectedDate, {
+      onAction: taskAction,
+      onEdit: openTask,
+      onMoveTask: moveTaskToLane,
+      onToggleCheck: toggleTaskCheck
+    });
   } else {
     renderDay(state, selectedDate, {
       onHideEvent: hideEvent,
       onShowEvent: showEvent,
       onEventAction: eventAction,
       onEditTask: openTask,
-      onMoveCommitment: moveCommitment
+      onMoveCommitment: moveCommitment,
+      onSlotTask: slotTask
     });
   }
 }
@@ -80,9 +106,49 @@ function snapshotRestore(message, previous) {
   });
 }
 
+function toggleTaskCheck(task, lineIndex) {
+  const next = toggleChecklistLine(task.notes, lineIndex);
+  if (next === task.notes) return;
+  task.notes = next;
+  save();
+}
+
+function slotTask(task, slotAt) {
+  const previous = structuredClone(state);
+  task.scheduledAt = slotAt;
+  save();
+  snapshotRestore(`Scheduled “${task.title}” at ${timeInput(slotAt)}.`, previous);
+}
+
 function taskAction(task, action) {
   if (action === 'doing' && state.tasks.some(item => item.status === 'doing' && item.id !== task.id)) {
     showNotice('Finish or pause your current task before starting another.');
+    return;
+  }
+  if (action === 'tomorrow') {
+    const previous = structuredClone(state);
+    const today = localDate();
+    const base = selectedDate < today ? today : selectedDate;
+    const tomorrow = shiftLocalDate(base, 1);
+    task.status = 'today';
+    task.planDate = tomorrow;
+    task.scheduledAt = null;
+    task.doneAt = null;
+    save();
+    snapshotRestore(`Moved “${task.title}” to ${SHORT_DATE_FMT.format(new Date(`${tomorrow}T12:00:00`))}.`, previous);
+    return;
+  }
+  if (action === 'done' && task.repeat) {
+    const previous = structuredClone(state);
+    const nextTask = spawnNextRepeat(task, selectedDate);
+    task.repeat = '';
+    moveTask(task, 'done', selectedDate);
+    if (nextTask) state.tasks.push(nextTask);
+    save();
+    const msg = nextTask
+      ? `Done · Next planned for ${SHORT_DATE_FMT.format(new Date(`${nextTask.planDate}T12:00:00`))}.`
+      : 'Task completed.';
+    snapshotRestore(msg, previous);
     return;
   }
   moveTask(task, action, selectedDate);
@@ -103,6 +169,7 @@ function openTask(task) {
   form.elements.dueDate.value = task.dueDate || '';
   form.elements.plannedTime.value = timeInput(task.scheduledAt);
   form.elements.estimate.value = task.estimate || '';
+  form.elements.repeat.value = task.repeat || '';
   $('#task-dialog-title').textContent = 'Edit task';
   $('#delete-task').hidden = false;
   $('#task-dialog').showModal();
@@ -133,6 +200,7 @@ function editTaskSubmit(event) {
   task.dueDate = form.elements.dueDate.value;
   task.estimate = Number.isFinite(rawEstimate) && rawEstimate >= 5 && rawEstimate <= 480 ? Math.round(rawEstimate) : null;
   task.scheduledAt = dateTime(task.planDate, plannedTime);
+  task.repeat = form.elements.repeat.value || '';
   if (task.planDate && task.status === 'inbox') task.status = 'today';
   if (!task.planDate && task.status !== 'inbox' && task.status !== 'done') task.status = 'inbox';
   save();
@@ -262,9 +330,7 @@ function addTask(event) {
 }
 
 function shiftDate(amount) {
-  const date = new Date(`${selectedDate}T12:00:00`);
-  date.setDate(date.getDate() + amount);
-  selectedDate = localDate(date);
+  selectedDate = shiftLocalDate(selectedDate, amount);
   render();
 }
 
@@ -302,12 +368,27 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape') closeMenu();
   if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
     const tag = document.activeElement?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || document.querySelector('dialog[open]')) return;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.querySelector('dialog[open]')) return;
     if (view === 'board') {
       event.preventDefault();
       $('#quick-title').focus();
     }
   }
+});
+
+document.querySelectorAll('[data-plan-preset]').forEach(button => {
+  button.addEventListener('click', () => {
+    const input = $('#task-form').elements.planDate;
+    const preset = button.dataset.planPreset;
+    if (preset === 'today') input.value = localDate();
+    else if (preset === 'tomorrow') input.value = shiftLocalDate(localDate(), 1);
+    else input.value = '';
+  });
+});
+document.querySelectorAll('[data-estimate-preset]').forEach(button => {
+  button.addEventListener('click', () => {
+    $('#task-form').elements.estimate.value = button.dataset.estimatePreset;
+  });
 });
 
 $('#quick-form').addEventListener('submit', addTask);

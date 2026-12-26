@@ -43,6 +43,7 @@
 
   <main>
     <div id="notice" class="notice" role="status" aria-live="polite" hidden><span id="notice-text"></span><button id="notice-action" class="text-button notice-action" type="button" hidden></button></div>
+    <nav id="week-strip" class="week-strip" aria-label="Next 7 days"></nav>
     <section id="board-view" class="page-view" aria-labelledby="board-title">
       <div class="page-heading">
         <div><p class="eyebrow">A small plan for a real day</p><h1 id="board-title">Your board</h1></div>
@@ -79,13 +80,14 @@
     <form id="task-form">
       <div class="dialog-heading"><div><p class="eyebrow">Task</p><h2 id="task-dialog-title">Edit task</h2></div><button class="icon-button" type="button" data-close="task-dialog" aria-label="Close">×</button></div>
       <label>What needs doing?<input name="title" maxlength="180" required></label>
-      <label>Notes <span class="optional">optional</span><textarea name="notes" rows="3" maxlength="2000" placeholder="Keep this short and useful"></textarea></label>
+      <label>Notes <span class="optional">optional</span><textarea name="notes" rows="3" maxlength="2000" placeholder="Short note, or checklist:&#10;- [ ] First small step"></textarea></label>
       <div class="form-grid">
-        <label>Plan for <span class="optional">optional</span><input name="planDate" type="date"></label>
+        <label>Plan for <span class="optional">optional</span><input name="planDate" type="date"><span class="preset-row"><button class="preset-chip" type="button" data-plan-preset="today">Today</button><button class="preset-chip" type="button" data-plan-preset="tomorrow">Tomorrow</button><button class="preset-chip" type="button" data-plan-preset="clear">Clear</button></span></label>
         <label>Deadline <span class="optional">optional</span><input name="dueDate" type="date"></label>
         <label>Start time <span class="optional">optional</span><input name="plannedTime" type="time"></label>
-        <label>Time needed <span class="optional">optional</span><input name="estimate" type="number" min="5" max="480" step="5" placeholder="30 min"></label>
+        <label>Time needed <span class="optional">optional</span><input name="estimate" type="number" min="5" max="480" step="5" placeholder="30 min"><span class="preset-row"><button class="preset-chip" type="button" data-estimate-preset="15">15m</button><button class="preset-chip" type="button" data-estimate-preset="30">30m</button><button class="preset-chip" type="button" data-estimate-preset="60">60m</button><button class="preset-chip" type="button" data-estimate-preset="90">90m</button></span></label>
       </div>
+      <label>Repeat <span class="optional">optional</span><select name="repeat"><option value="">Does not repeat</option><option value="daily">Every day</option><option value="weekdays">Weekdays (Mon–Fri)</option><option value="weekly">Every week</option></select></label>
       <p class="form-help">A plan date is when you want to work on it. A deadline is when it must be done.</p>
       <div class="dialog-actions"><button class="text-button danger" id="delete-task" type="button">Delete</button><span class="action-spacer"></span><button class="secondary-button" type="button" data-close="task-dialog">Cancel</button><button class="primary-button" type="submit">Save task</button></div>
     </form>

@@ -1,4 +1,4 @@
-const APP_CACHE = 'cynkspace-planner-v6';
+const APP_CACHE = 'cynkspace-planner-v7';
 const SDK_CACHE = 'cynkspace-sdk-v1';
 const ASSETS = [
   './',
