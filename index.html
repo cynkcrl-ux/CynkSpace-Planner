@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#f4f6f4">
   <meta name="description" content="A simple personal planner for tasks and the time you already have committed.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://www.gstatic.com https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self'">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="stylesheet" href="styles.css">
@@ -41,7 +42,7 @@
   </header>
 
   <main>
-    <div id="notice" class="notice" role="status" hidden></div>
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden><span id="notice-text"></span><button id="notice-action" class="text-button notice-action" type="button" hidden></button></div>
     <section id="board-view" class="page-view" aria-labelledby="board-title">
       <div class="page-heading">
         <div><p class="eyebrow">A small plan for a real day</p><h1 id="board-title">Your board</h1></div>

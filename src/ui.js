@@ -1,6 +1,15 @@
-import { dateInput, localDate, timeInput } from './model.js';
+import { dayBounds, localDate, taskEndTime, timeInput } from './model.js';
 
-const $ = selector => document.querySelector(selector);
+export const $ = selector => document.querySelector(selector);
+
+const SHORT_DAY_FMT = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+const FULL_DAY_FMT = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+const MONTH_DAY_FMT = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+const CLOCK_FMT = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+
+let activeCommitmentDrag = null;
+let noticeTimer = null;
+let noticeActionHandler = null;
 
 function bindBoardDragging(board, onMoveTask) {
   if (board.dataset.dragBound) return;
@@ -53,7 +62,6 @@ function bindBoardDragging(board, onMoveTask) {
     drag = {
       card,
       pointerId: event.pointerId,
-      pointerType: event.pointerType,
       taskId: card.dataset.taskId,
       startX: event.clientX,
       startY: event.clientY,
@@ -82,9 +90,9 @@ function bindBoardDragging(board, onMoveTask) {
   board.addEventListener('pointerup', event => {
     if (!drag || event.pointerId !== drag.pointerId) return;
     const targetLane = drag.started ? laneAt(event.clientX, event.clientY) : null;
-    const taskId = drag.taskId;
+    const { taskId, startX, startY, started } = drag;
     const status = targetLane?.dataset.status;
-    const moved = drag.started && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) >= 6 && status;
+    const moved = started && Math.hypot(event.clientX - startX, event.clientY - startY) >= 6 && status;
     clearDrag();
     if (moved) onMoveTask(taskId, status);
   });
@@ -101,28 +109,31 @@ function element(tag, className = '', text = '') {
   return node;
 }
 
-function dateLabel(value) {
-  const date = new Date(`${value}T12:00:00`);
-  if (value === localDate()) return 'Today';
-  return new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).format(date);
+function dateLabel(value, today = localDate()) {
+  if (value === today) return 'Today';
+  return SHORT_DAY_FMT.format(new Date(`${value}T12:00:00`));
 }
 
-function card(task, actions, onAction, onEdit, selectedDate) {
-  const root = element('article', `task-card${task.status === 'done' ? ' is-done' : ''}${task.dueDate && task.dueDate < localDate() && task.status !== 'done' ? ' is-overdue' : ''}`);
+function card(task, actions, onAction, onEdit, selectedDate, today) {
+  const isOverdue = Boolean(task.dueDate && task.dueDate < today && task.status !== 'done');
+  const root = element('article', `task-card${task.status === 'done' ? ' is-done' : ''}${isOverdue ? ' is-overdue' : ''}`);
   root.dataset.taskId = task.id;
   const heading = element('div', 'task-card-heading');
   const handle = element('span', 'drag-handle', '⠿');
   handle.setAttribute('aria-hidden', 'true');
   handle.title = 'Hold and drag to move';
-  const title = element('h3', 'task-title', task.title);
-  heading.append(handle, title);
+  heading.append(handle, element('h3', 'task-title', task.title));
   root.append(heading);
   if (task.notes) root.append(element('p', 'task-notes', task.notes));
   const meta = element('div', 'task-meta');
-  if (task.planDate && task.planDate !== selectedDate && task.status !== 'inbox') meta.append(element('span', 'meta-chip', dateLabel(task.planDate)));
+  if (task.planDate && task.planDate !== selectedDate && task.status !== 'inbox') {
+    meta.append(element('span', 'meta-chip', dateLabel(task.planDate, today)));
+  }
   if (task.scheduledAt) meta.append(element('span', 'meta-chip', `at ${timeInput(task.scheduledAt)}`));
   if (task.estimate) meta.append(element('span', 'meta-chip', `${task.estimate} min`));
-  if (task.dueDate) meta.append(element('span', `meta-chip${task.dueDate < localDate() && task.status !== 'done' ? ' overdue' : ''}`, `Due ${new Date(`${task.dueDate}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`));
+  if (task.dueDate) {
+    meta.append(element('span', `meta-chip${isOverdue ? ' overdue' : ''}`, `Due ${MONTH_DAY_FMT.format(new Date(`${task.dueDate}T12:00:00`))}`));
+  }
   if (meta.childElementCount) root.append(meta);
   const bar = element('div', 'task-actions');
   for (const action of actions) {
@@ -143,9 +154,7 @@ function lane(title, count, items, emptyText, status) {
   const section = element('section', 'lane');
   section.dataset.status = status;
   const heading = element('div', 'lane-header');
-  const h = element('h2', 'lane-title', title);
-  const badge = element('span', 'lane-count', String(count));
-  heading.append(h, badge);
+  heading.append(element('h2', 'lane-title', title), element('span', 'lane-count', String(count)));
   section.append(heading);
   const list = element('div', 'lane-cards');
   if (items.length) list.append(...items);
@@ -156,38 +165,53 @@ function lane(title, count, items, emptyText, status) {
 
 export function renderBoard(state, selectedDate, handlers) {
   const board = $('#board');
-  const todayItems = state.tasks.filter(task => task.status === 'today' && task.planDate === selectedDate);
-  const doingItems = state.tasks.filter(task => task.status === 'doing');
-  const doneItems = state.tasks.filter(task => task.status === 'done' && (!task.doneAt || localDate(new Date(task.doneAt)) === selectedDate));
-  const staleItems = state.tasks.filter(task => task.status === 'today' && task.planDate && task.planDate < selectedDate);
-  const inboxItems = state.tasks.filter(task => task.status === 'inbox');
-  const renderCards = (items, actions) => items.map(task => card(task, actions, handlers.onAction, handlers.onEdit, selectedDate));
+  const today = localDate();
+  const inboxItems = [];
+  const staleItems = [];
+  const todayItems = [];
+  const doingItems = [];
+  const doneItems = [];
+  let activeCount = 0;
+
+  for (const task of state.tasks) {
+    if (task.status !== 'done') activeCount++;
+    if (task.status === 'inbox') inboxItems.push(task);
+    else if (task.status === 'doing') doingItems.push(task);
+    else if (task.status === 'done') {
+      if (!task.doneAt || localDate(new Date(task.doneAt)) === selectedDate) doneItems.push(task);
+    } else if (task.status === 'today') {
+      if (task.planDate === selectedDate) todayItems.push(task);
+      else if (task.planDate && task.planDate < selectedDate) staleItems.push(task);
+    }
+  }
+
+  const renderCards = (items, actions) => items.map(task => card(task, actions, handlers.onAction, handlers.onEdit, selectedDate, today));
   const inbox = lane('Inbox', inboxItems.length + staleItems.length, [], 'Capture a task here. Decide later.', 'inbox');
   const inboxList = inbox.querySelector('.lane-cards');
   if (inboxItems.length) inboxList.replaceChildren(...renderCards(inboxItems, [{ id: 'today', label: 'Plan today' }]));
   if (staleItems.length) {
+    if (!inboxItems.length) inboxList.replaceChildren();
     inboxList.append(element('p', 'lane-subheading', 'Needs a new plan'));
     inboxList.append(...renderCards(staleItems, [{ id: 'today', label: 'Plan today' }, { id: 'inbox', label: 'Back to inbox', subtle: true }]));
   }
-  if (!inboxItems.length && !staleItems.length) inboxList.replaceChildren(element('p', 'lane-empty', 'Capture a task here. Decide later.'));
+
   board.replaceChildren(
     inbox,
-    lane(selectedDate === localDate() ? 'Today' : dateLabel(selectedDate), todayItems.length, renderCards(todayItems, [{ id: 'doing', label: 'Start' }, { id: 'inbox', label: 'Not today', subtle: true }]), 'Choose a few tasks that fit around your commitments.', 'today'),
+    lane(dateLabel(selectedDate, today), todayItems.length, renderCards(todayItems, [{ id: 'doing', label: 'Start' }, { id: 'inbox', label: 'Not today', subtle: true }]), 'Choose a few tasks that fit around your commitments.', 'today'),
     lane('Doing', doingItems.length, renderCards(doingItems, [{ id: 'done', label: 'Done' }, { id: 'today', label: 'Pause', subtle: true }]), 'Move one task here when you start.', 'doing'),
     lane('Done', doneItems.length, renderCards(doneItems, [{ id: 'today', label: 'Undo', subtle: true }]), 'Finished tasks show up here.', 'done')
   );
-  const activeCount = state.tasks.filter(task => task.status !== 'done').length;
   $('#task-count').textContent = `${activeCount} active task${activeCount === 1 ? '' : 's'}`;
   $('#clear-done').hidden = !doneItems.length;
   bindBoardDragging(board, handlers.onMoveTask);
 }
 
 function clock(timestamp) {
-  return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(timestamp));
+  return CLOCK_FMT.format(new Date(timestamp));
 }
 
 function eventRow(item, kind, handlers) {
-  const row = element('article', `agenda-row ${kind}${item.allDay ? ' all-day' : ''}`);
+  const row = element('article', `agenda-row ${kind}`);
   row.dataset.id = item.id;
   row.dataset.kind = kind;
   if (kind === 'commitment' && item.source === 'manual') {
@@ -199,32 +223,38 @@ function eventRow(item, kind, handlers) {
         event.preventDefault();
         return;
       }
+      activeCommitmentDrag = { id: item.id, kind };
       event.dataTransfer.effectAllowed = 'move';
-      event.dataTransfer.setData('text/plain', JSON.stringify({ id: item.id, kind }));
+      event.dataTransfer.setData('text/plain', JSON.stringify(activeCommitmentDrag));
       row.classList.add('is-dragging');
     });
-    row.addEventListener('dragend', () => row.classList.remove('is-dragging'));
+    row.addEventListener('dragend', () => {
+      activeCommitmentDrag = null;
+      row.classList.remove('is-dragging');
+      row.parentElement?.querySelectorAll('.drop-before, .drop-after').forEach(target => target.classList.remove('drop-before', 'drop-after'));
+    });
   }
   row.addEventListener('dragover', event => {
+    if (!activeCommitmentDrag) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
     row.parentElement.querySelectorAll('.drop-before, .drop-after').forEach(target => target.classList.remove('drop-before', 'drop-after'));
-    const position = event.clientY < row.getBoundingClientRect().top + row.getBoundingClientRect().height / 2 ? 'drop-before' : 'drop-after';
-    row.classList.add(position);
+    const rect = row.getBoundingClientRect();
+    row.classList.add(event.clientY < rect.top + rect.height / 2 ? 'drop-before' : 'drop-after');
   });
   row.addEventListener('dragleave', event => {
     if (!row.contains(event.relatedTarget)) row.classList.remove('drop-before', 'drop-after');
   });
   row.addEventListener('drop', event => {
+    if (!activeCommitmentDrag) return;
     event.preventDefault();
     const position = row.classList.contains('drop-before') ? 'before' : 'after';
     row.classList.remove('drop-before', 'drop-after');
-    try {
-      handlers.onMoveCommitment(JSON.parse(event.dataTransfer.getData('text/plain')), item, kind, position);
-    } catch {
-      return;
-    }
+    const dragged = activeCommitmentDrag;
+    activeCommitmentDrag = null;
+    handlers.onMoveCommitment(dragged, item, kind, position);
   });
+
   row.append(element('div', 'agenda-time', item.allDay ? 'All day' : `${clock(item.startAt)}–${clock(item.endAt)}`));
   const body = element('div');
   body.append(element('div', 'agenda-title', item.title));
@@ -252,10 +282,24 @@ function eventRow(item, kind, handlers) {
 
 export function renderDay(state, selectedDate, handlers) {
   const agenda = $('#agenda');
-  const dayStart = new Date(`${selectedDate}T00:00:00`).getTime();
-  const dayEnd = dayStart + 86400000;
-  const events = state.events.filter(event => !state.hiddenEventIds.includes(event.id) && event.startAt < dayEnd && event.endAt > dayStart);
-  const scheduledTasks = state.tasks.filter(task => task.status !== 'done' && task.status !== 'inbox' && task.scheduledAt && localDate(new Date(task.scheduledAt)) === selectedDate).map(task => ({ ...task, id: task.id, title: task.title, startAt: task.scheduledAt, endAt: task.scheduledAt + (task.estimate || 30) * 60000, source: 'task' }));
+  const { start: dayStart, end: dayEnd } = dayBounds(selectedDate);
+  const hiddenSet = new Set(state.hiddenEventIds);
+  const events = [];
+  const hiddenEvents = [];
+  for (const event of state.events) {
+    if (event.startAt >= dayEnd || event.endAt <= dayStart) continue;
+    if (hiddenSet.has(event.id)) hiddenEvents.push(event);
+    else events.push(event);
+  }
+  const scheduledTasks = [];
+  const dayTasks = [];
+  for (const task of state.tasks) {
+    if (task.status !== 'done' && task.status !== 'inbox' && task.scheduledAt && localDate(new Date(task.scheduledAt)) === selectedDate) {
+      scheduledTasks.push({ ...task, startAt: task.scheduledAt, endAt: taskEndTime(task), source: 'task' });
+    } else if (task.status === 'today' && task.planDate === selectedDate && !task.scheduledAt) {
+      dayTasks.push(task);
+    }
+  }
   const rows = [
     ...events.map(event => ({ item: event, kind: 'commitment' })),
     ...scheduledTasks.map(task => ({ item: task, kind: 'work-block' }))
@@ -263,21 +307,22 @@ export function renderDay(state, selectedDate, handlers) {
   agenda.replaceChildren();
   if (!rows.length) agenda.append(element('div', 'agenda-empty', 'No commitments yet. Import your school schedule or add one when something comes up.'));
   else agenda.append(...rows.map(({ item, kind }) => eventRow(item, kind, handlers)));
-  const dayTasks = state.tasks.filter(task => task.status === 'today' && task.planDate === selectedDate && !task.scheduledAt);
+
   const unplanned = $('#unplanned-tasks');
-  unplanned.replaceChildren();
   if (dayTasks.length) {
-    for (const task of dayTasks) {
+    unplanned.replaceChildren(...dayTasks.map(task => {
       const row = element('div', 'unplanned-item');
       row.append(element('span', '', task.title));
       const button = element('button', 'text-button', 'Set a time');
       button.type = 'button';
       button.addEventListener('click', () => handlers.onEditTask(task));
       row.append(button);
-      unplanned.append(row);
-    }
-  } else unplanned.append(element('p', 'lane-empty', 'Nothing else is planned without a time. Keep this list short and realistic.'));
-  const hiddenEvents = state.events.filter(event => state.hiddenEventIds.includes(event.id) && event.startAt < dayEnd && event.endAt > dayStart);
+      return row;
+    }));
+  } else {
+    unplanned.replaceChildren(element('p', 'lane-empty', 'Nothing else is planned without a time. Keep this list short and realistic.'));
+  }
+
   const panel = $('#hidden-events-panel');
   panel.hidden = !hiddenEvents.length;
   $('#hidden-events-label').textContent = `Hidden schedule events (${hiddenEvents.length})`;
@@ -290,26 +335,44 @@ export function renderDay(state, selectedDate, handlers) {
     row.append(button);
     return row;
   }));
-  const commitmentCount = events.length;
-  $('#day-summary').textContent = `${commitmentCount} commitment${commitmentCount === 1 ? '' : 's'} · ${scheduledTasks.length} task${scheduledTasks.length === 1 ? '' : 's'} planned at a time · Drag personal commitments above or below another item to move them`;
+  const count = events.length;
+  $('#day-summary').textContent = `${count} commitment${count === 1 ? '' : 's'} · ${scheduledTasks.length} task${scheduledTasks.length === 1 ? '' : 's'} planned at a time · Drag personal commitments above or below another item to move them`;
 }
 
 export function renderChrome(selectedDate, view, status) {
-  const date = new Date(`${selectedDate}T12:00:00`);
   $('#date-label').textContent = dateLabel(selectedDate);
-  $('#day-title').textContent = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(date);
+  $('#day-title').textContent = FULL_DAY_FMT.format(new Date(`${selectedDate}T12:00:00`));
   $('#board-view').hidden = view !== 'board';
   $('#day-view').hidden = view !== 'day';
   document.querySelectorAll('[data-view]').forEach(button => button.classList.toggle('is-active', button.dataset.view === view));
   $('#sync-status').textContent = status;
 }
 
-export function showNotice(message) {
+export function showNotice(message, { actionLabel = '', onAction = null, duration = 5000 } = {}) {
   const notice = $('#notice');
-  notice.textContent = message;
+  const action = $('#notice-action');
+  $('#notice-text').textContent = message;
+  noticeActionHandler = onAction;
+  if (actionLabel && onAction) {
+    action.textContent = actionLabel;
+    action.hidden = false;
+  } else {
+    action.hidden = true;
+  }
   notice.hidden = false;
-  clearTimeout(showNotice.timer);
-  showNotice.timer = setTimeout(() => { notice.hidden = true; }, 5000);
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => {
+    notice.hidden = true;
+    action.hidden = true;
+    noticeActionHandler = null;
+  }, duration);
 }
 
-export function selectors() { return $; }
+$('#notice-action')?.addEventListener('click', () => {
+  const handler = noticeActionHandler;
+  noticeActionHandler = null;
+  clearTimeout(noticeTimer);
+  $('#notice').hidden = true;
+  $('#notice-action').hidden = true;
+  handler?.();
+});

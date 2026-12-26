@@ -1,8 +1,25 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isValidPlanner(data) {
+      return data.keys().hasOnly(['version', 't', 'tasks', 'events', 'hiddenEventIds', 'scheduleImportedAt'])
+        && (!('version' in data) || (data.version is int && data.version >= 1 && data.version <= 10))
+        && (!('t' in data) || (data.t is number && data.t >= 0))
+        && (!('tasks' in data) || (data.tasks is list && data.tasks.size() <= 1000))
+        && (!('events' in data) || (data.events is list && data.events.size() <= 2500))
+        && (!('hiddenEventIds' in data) || (data.hiddenEventIds is list && data.hiddenEventIds.size() <= 2500))
+        && (!('scheduleImportedAt' in data) || data.scheduleImportedAt == null || (data.scheduleImportedAt is number && data.scheduleImportedAt >= 0));
+    }
+
     match /users/{userId}/data/planner {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read, delete: if request.auth != null && request.auth.uid == userId;
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && isValidPlanner(request.resource.data);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

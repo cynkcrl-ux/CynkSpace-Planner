@@ -1,10 +1,9 @@
-import { createEvent, createTask, dateInput, dateTime, localDate, moveTask, normalizeState, timeInput } from './model.js';
-import { loadLocal, saveLocal, downloadBackup, readBackup } from './storage.js';
-import { parseIcs, importLabel } from './ics.js';
-import { renderBoard, renderDay, renderChrome, showNotice, selectors } from './ui.js';
-import { startSync, queueSync, toggleGoogleSignIn } from './sync.js';
+import { createEvent, createTask, dateInput, dateTime, dayBounds, localDate, moveTask, normalizeState, taskEndTime, timeInput } from './model.js';
+import { STORAGE_KEY, downloadBackup, loadLocal, readBackup, saveLocal } from './storage.js';
+import { MAX_ICS_BYTES, parseIcs } from './ics.js';
+import { $, renderBoard, renderChrome, renderDay, showNotice } from './ui.js';
+import { queueSync, startSync, toggleGoogleSignIn } from './sync.js';
 
-const $ = selectors();
 let state = loadLocal();
 let selectedDate = localDate();
 let view = 'board';
@@ -36,24 +35,49 @@ function reloadForServiceWorkerUpdate() {
   window.location.reload();
 }
 
+function closeMenu() {
+  const menu = document.querySelector('.more-menu');
+  if (menu?.open) menu.open = false;
+}
+
 function render() {
   renderChrome(selectedDate, view, syncStatus);
-  renderBoard(state, selectedDate, { onAction: taskAction, onEdit: openTask, onMoveTask: moveTaskToLane });
-  renderDay(state, selectedDate, {
-    onHideEvent: hideEvent,
-    onShowEvent: showEvent,
-    onEventAction: eventAction,
-    onEditTask: openTask,
-    onMoveCommitment: moveCommitment
-  });
+  if (view === 'board') {
+    renderBoard(state, selectedDate, { onAction: taskAction, onEdit: openTask, onMoveTask: moveTaskToLane });
+  } else {
+    renderDay(state, selectedDate, {
+      onHideEvent: hideEvent,
+      onShowEvent: showEvent,
+      onEventAction: eventAction,
+      onEditTask: openTask,
+      onMoveCommitment: moveCommitment
+    });
+  }
 }
 
 function save() {
   state.t = Date.now();
-  saveLocal(state);
+  const saved = saveLocal(state);
+  if (!saved) {
+    syncStatus = 'Local storage full';
+    showNotice('Storage is full on this device. Download a backup to avoid losing changes.', { duration: 8000 });
+  } else if (syncStatus === 'Local storage full') {
+    syncStatus = 'Saved on this device';
+  }
   render();
   clearTimeout(mutationTimer);
   mutationTimer = setTimeout(() => queueSync(state), 30);
+}
+
+function snapshotRestore(message, previous) {
+  showNotice(message, {
+    actionLabel: 'Undo',
+    duration: 7000,
+    onAction: () => {
+      state = previous;
+      save();
+    }
+  });
 }
 
 function taskAction(task, action) {
@@ -62,7 +86,6 @@ function taskAction(task, action) {
     return;
   }
   moveTask(task, action, selectedDate);
-  if (action === 'done') task.doneAt = Date.now();
   save();
 }
 
@@ -95,12 +118,21 @@ function editTaskSubmit(event) {
   const form = event.currentTarget;
   const task = state.tasks.find(item => item.id === editingTaskId);
   if (!task) return closeDialog('task-dialog');
-  task.title = form.elements.title.value.trim();
+  const title = form.elements.title.value.trim();
+  if (!title) {
+    showNotice('Enter a task title.');
+    form.elements.title.focus();
+    return;
+  }
+  const plannedTime = form.elements.plannedTime.value;
+  const planDate = form.elements.planDate.value || (plannedTime ? selectedDate : '');
+  const rawEstimate = Number(form.elements.estimate.value);
+  task.title = title;
   task.notes = form.elements.notes.value.trim();
-  task.planDate = form.elements.planDate.value;
+  task.planDate = planDate;
   task.dueDate = form.elements.dueDate.value;
-  task.estimate = Number(form.elements.estimate.value) || null;
-  task.scheduledAt = dateTime(task.planDate, form.elements.plannedTime.value);
+  task.estimate = Number.isFinite(rawEstimate) && rawEstimate >= 5 && rawEstimate <= 480 ? Math.round(rawEstimate) : null;
+  task.scheduledAt = dateTime(task.planDate, plannedTime);
   if (task.planDate && task.status === 'inbox') task.status = 'today';
   if (!task.planDate && task.status !== 'inbox' && task.status !== 'done') task.status = 'inbox';
   save();
@@ -108,6 +140,7 @@ function editTaskSubmit(event) {
 }
 
 function newEvent() {
+  closeMenu();
   editingEventId = null;
   const form = $('#event-form');
   form.reset();
@@ -136,6 +169,11 @@ function saveEvent(event) {
   event.preventDefault();
   const form = event.currentTarget;
   const title = form.elements.title.value.trim();
+  if (!title) {
+    showNotice('Enter a name for this commitment.');
+    form.elements.title.focus();
+    return;
+  }
   const startAt = new Date(form.elements.start.value).getTime();
   const endAt = new Date(form.elements.end.value).getTime();
   if (!Number.isFinite(startAt) || !Number.isFinite(endAt) || endAt <= startAt) {
@@ -150,6 +188,25 @@ function saveEvent(event) {
   closeDialog('event-dialog');
 }
 
+function removeEvent(id) {
+  const event = state.events.find(item => item.id === id);
+  if (!event) return;
+  const previous = structuredClone(state);
+  state.events = state.events.filter(item => item.id !== id);
+  state.hiddenEventIds = state.hiddenEventIds.filter(hiddenId => hiddenId !== id);
+  save();
+  snapshotRestore(`Deleted “${event.title}”.`, previous);
+}
+
+function removeTask(id) {
+  const task = state.tasks.find(item => item.id === id);
+  if (!task) return;
+  const previous = structuredClone(state);
+  state.tasks = state.tasks.filter(item => item.id !== id);
+  save();
+  snapshotRestore(`Deleted “${task.title}”.`, previous);
+}
+
 function moveCommitment(dragged, target, targetKind, position) {
   if (dragged?.kind !== 'commitment') return;
   const moving = state.events.find(item => item.id === dragged.id && item.source === 'manual');
@@ -158,17 +215,14 @@ function moveCommitment(dragged, target, targetKind, position) {
   const duration = moving.endAt - moving.startAt;
   const startAt = position === 'before' ? target.startAt - duration : target.endAt;
   const endAt = startAt + duration;
-  const dayStart = new Date(`${selectedDate}T00:00:00`).getTime();
-  const dayEndDate = new Date(`${selectedDate}T00:00:00`);
-  dayEndDate.setDate(dayEndDate.getDate() + 1);
-  const dayEnd = dayEndDate.getTime();
+  const { start: dayStart, end: dayEnd } = dayBounds(selectedDate);
   if (startAt < dayStart || endAt > dayEnd) {
     showNotice('There is not enough room for that commitment on this day.');
     return;
   }
 
   const overlapsEvent = state.events.some(item => item.id !== moving.id && startAt < item.endAt && endAt > item.startAt);
-  const overlapsTask = state.tasks.some(task => task.status !== 'done' && task.status !== 'inbox' && task.scheduledAt && startAt < task.scheduledAt + (task.estimate || 30) * 60000 && endAt > task.scheduledAt);
+  const overlapsTask = state.tasks.some(task => task.status !== 'done' && task.status !== 'inbox' && task.scheduledAt && startAt < taskEndTime(task) && endAt > task.scheduledAt);
   if (overlapsEvent || overlapsTask) {
     showNotice('That time overlaps another item; the commitment was not moved.');
     return;
@@ -182,17 +236,14 @@ function moveCommitment(dragged, target, targetKind, position) {
 
 function eventAction(event, action) {
   if (action === 'edit') openEvent(event);
-  else if (action === 'delete' && confirm(`Delete “${event.title}”?`)) {
-    state.events = state.events.filter(item => item.id !== event.id);
-    state.hiddenEventIds = state.hiddenEventIds.filter(id => id !== event.id);
-    save();
-  }
+  else if (action === 'delete') removeEvent(event.id);
 }
 
 function hideEvent(id) {
   if (!state.hiddenEventIds.includes(id)) state.hiddenEventIds.push(id);
   save();
 }
+
 function showEvent(id) {
   state.hiddenEventIds = state.hiddenEventIds.filter(eventId => eventId !== id);
   save();
@@ -236,6 +287,28 @@ $('#theme-toggle').addEventListener('click', () => {
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   if (themePreference === 'system') applyTheme();
 });
+window.addEventListener('storage', event => {
+  if (event.key !== STORAGE_KEY || !event.newValue) return;
+  try {
+    state = normalizeState(JSON.parse(event.newValue));
+    render();
+  } catch {}
+});
+document.addEventListener('click', event => {
+  const menu = document.querySelector('.more-menu');
+  if (menu?.open && !menu.contains(event.target)) menu.open = false;
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') closeMenu();
+  if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || document.querySelector('dialog[open]')) return;
+    if (view === 'board') {
+      event.preventDefault();
+      $('#quick-title').focus();
+    }
+  }
+});
 
 $('#quick-form').addEventListener('submit', addTask);
 $('#quick-title').addEventListener('input', reloadForServiceWorkerUpdate);
@@ -248,20 +321,14 @@ $('#event-form').addEventListener('submit', saveEvent);
 $('#add-event').addEventListener('click', newEvent);
 $('#day-add-event').addEventListener('click', newEvent);
 $('#delete-task').addEventListener('click', () => {
-  const task = state.tasks.find(item => item.id === editingTaskId);
-  if (task && confirm(`Delete “${task.title}”?`)) {
-    state.tasks = state.tasks.filter(item => item.id !== editingTaskId);
-    save();
-    closeDialog('task-dialog');
-  }
+  const id = editingTaskId;
+  closeDialog('task-dialog');
+  removeTask(id);
 });
 $('#delete-event').addEventListener('click', () => {
-  const event = state.events.find(item => item.id === editingEventId);
-  if (event && confirm(`Delete “${event.title}”?`)) {
-    state.events = state.events.filter(item => item.id !== editingEventId);
-    save();
-    closeDialog('event-dialog');
-  }
+  const id = editingEventId;
+  closeDialog('event-dialog');
+  removeEvent(id);
 });
 document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => closeDialog(button.dataset.close)));
 document.querySelectorAll('dialog').forEach(dialog => {
@@ -270,31 +337,36 @@ document.querySelectorAll('dialog').forEach(dialog => {
 });
 $('#clear-done').addEventListener('click', () => {
   const doneToday = state.tasks.filter(task => task.status === 'done' && (!task.doneAt || localDate(new Date(task.doneAt)) === selectedDate));
-  if (doneToday.length && confirm(`Remove ${doneToday.length} completed task${doneToday.length === 1 ? '' : 's'} from this device and sync?`)) {
-    const ids = new Set(doneToday.map(task => task.id));
-    state.tasks = state.tasks.filter(task => !ids.has(task.id));
-    save();
-  }
+  if (!doneToday.length) return;
+  const previous = structuredClone(state);
+  const ids = new Set(doneToday.map(task => task.id));
+  state.tasks = state.tasks.filter(task => !ids.has(task.id));
+  save();
+  snapshotRestore(`Cleared ${doneToday.length} completed task${doneToday.length === 1 ? '' : 's'}.`, previous);
 });
 
-$('#import-schedule').addEventListener('click', () => $('#ics-file').click());
+$('#import-schedule').addEventListener('click', () => { closeMenu(); $('#ics-file').click(); });
 $('#ics-file').addEventListener('change', async event => {
   const file = event.target.files?.[0];
   if (!file) return;
   try {
+    if (file.size > MAX_ICS_BYTES) throw new Error('That calendar file is too large (max 5 MB).');
     const imported = parseIcs(await file.text());
     if (!imported.length) {
       showNotice('The file was read, but it contains no events in the next two years.');
       return;
     }
     const keep = state.events.filter(item => item.source !== 'school');
+    const keepIds = new Set(keep.map(item => item.id));
     const oldHidden = new Set(state.hiddenEventIds);
+    const nextHidden = new Set();
+    for (const id of oldHidden) if (keepIds.has(id)) nextHidden.add(id);
+    for (const item of imported) if (oldHidden.has(item.id)) nextHidden.add(item.id);
     state.events = [...keep, ...imported];
-    state.hiddenEventIds = state.hiddenEventIds.filter(id => keep.some(item => item.id === id));
-    for (const item of imported) if (oldHidden.has(item.id)) state.hiddenEventIds.push(item.id);
+    state.hiddenEventIds = [...nextHidden];
     state.scheduleImportedAt = Date.now();
     save();
-    showNotice(`${importLabel(imported)} from ${file.name}. Re-importing replaces the previous school schedule.`);
+    showNotice(`${imported.length} event${imported.length === 1 ? '' : 's'} imported from ${file.name}. Re-importing replaces the previous school schedule.`);
   } catch (error) {
     console.error('Could not import this calendar.', error);
     showNotice(error.message || 'Could not read that calendar file.');
@@ -303,8 +375,8 @@ $('#ics-file').addEventListener('change', async event => {
   }
 });
 
-$('#export-backup').addEventListener('click', () => downloadBackup(state));
-$('#import-backup').addEventListener('click', () => $('#backup-file').click());
+$('#export-backup').addEventListener('click', () => { closeMenu(); downloadBackup(state); });
+$('#import-backup').addEventListener('click', () => { closeMenu(); $('#backup-file').click(); });
 $('#backup-file').addEventListener('change', async event => {
   const file = event.target.files?.[0];
   if (!file) return;
@@ -316,7 +388,7 @@ $('#backup-file').addEventListener('change', async event => {
       showNotice('Backup restored.');
     }
   } catch (error) {
-    showNotice('That backup file could not be read.');
+    showNotice(error.message || 'That backup file could not be read.');
   } finally {
     event.target.value = '';
   }
@@ -324,7 +396,9 @@ $('#backup-file').addEventListener('change', async event => {
 
 $('#login').addEventListener('click', () => {
   toggleGoogleSignIn().catch(error => {
-    if (error.code !== 'auth/popup-closed-by-user') showNotice(error.code === 'auth/popup-blocked' ? 'Allow popups for this site, then try again.' : error.message);
+    if (error.code !== 'auth/popup-closed-by-user') {
+      showNotice(error.code === 'auth/popup-blocked' ? 'Allow popups for this site, then try again.' : error.message);
+    }
   });
 });
 $('#keep-device').addEventListener('click', () => {

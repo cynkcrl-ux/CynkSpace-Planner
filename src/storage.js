@@ -1,18 +1,12 @@
-import { emptyState, normalizeState } from './model.js';
+import { emptyState, localDate, normalizeState } from './model.js';
 
-const KEY = 'cynkspace-planner-v2';
-const LEGACY_KEY = 'planner';
+export const STORAGE_KEY = 'cynkspace-planner-v2';
+const MAX_BACKUP_BYTES = 5 * 1024 * 1024;
 
 export function loadLocal() {
   try {
-    const current = localStorage.getItem(KEY);
+    const current = localStorage.getItem(STORAGE_KEY);
     if (current) return normalizeState(JSON.parse(current));
-    const legacy = localStorage.getItem(LEGACY_KEY);
-    if (legacy) {
-      const migrated = normalizeState(JSON.parse(legacy));
-      saveLocal(migrated);
-      return migrated;
-    }
   } catch (error) {
     console.error('Could not read the saved planner data.', error);
   }
@@ -21,7 +15,7 @@ export function loadLocal() {
 
 export function saveLocal(state) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(state));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     return true;
   } catch (error) {
     console.error('Could not save the planner on this device.', error);
@@ -34,11 +28,18 @@ export function downloadBackup(state) {
   const url = URL.createObjectURL(file);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `planner-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  link.download = `planner-backup-${localDate()}.json`;
+  document.body.append(link);
   link.click();
-  URL.revokeObjectURL(url);
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export async function readBackup(file) {
-  return normalizeState(JSON.parse(await file.text()));
+  if (file.size > MAX_BACKUP_BYTES) throw new Error('That backup file is too large (max 5 MB).');
+  const parsed = JSON.parse(await file.text());
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('That backup file does not contain valid planner data.');
+  }
+  return normalizeState(parsed);
 }
